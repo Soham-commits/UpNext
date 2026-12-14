@@ -1,0 +1,766 @@
+import { useState } from "preact/hooks";
+import {
+  UserRound,
+  SlidersHorizontal,
+  FileText,
+  FileCheck2,
+  ArrowUpRight,
+  ArrowLeft,
+  PenLine,
+  Plus,
+  Download,
+  Trash2,
+  KeyRound,
+  Settings2,
+  LogOut,
+  Compass,
+} from "lucide-preact";
+import {
+  Button,
+  IconButton,
+  Copy,
+  Head,
+  OptionRow,
+  Modal,
+  Field,
+  SearchFields,
+  Personal,
+  Links,
+  Upload,
+  Sources,
+  ErrorText,
+  CheckField,
+  useApp,
+} from "./parts.jsx";
+import { trim, uid, initials, searchLabel, boards } from "./domain.js";
+import { FormHelper } from "./opportunity.jsx";
+import { api, cleanProfile, profileError, download, docLink, githubData, fillGaps } from "./client.js";
+const sections = [
+  ["personal", "Personal details", UserRound],
+  ["preferences", "Job preferences", SlidersHorizontal],
+  ["documents", "Résumés & files", FileText],
+  ["answers", "Saved answers", FileCheck2],
+  ["settings", "Connections & AI", Settings2],
+  ["access", "Access & data", KeyRound],
+];
+function Basic() {
+  const { data, save, saving, documents } = useApp();
+  const [form, set] = useState(data.profile),
+    [edit, show] = useState(false),
+    [err, error] = useState(""),
+    [reading, busy] = useState(false),
+    [note, info] = useState("");
+  const p = data.profile;
+  async function lookup() {
+    if (profileError({ github: form.github })) return error(profileError({ github: form.github }));
+    busy(true);
+    error("");
+    try {
+      set(fillGaps(form, await githubData(form.github)));
+      info("Public details added to empty fields. Review before saving.");
+    } catch {
+      error("Couldn’t read that GitHub profile. You can still keep the link.");
+    } finally {
+      busy(false);
+    }
+  }
+  async function submit(e) {
+    e.preventDefault();
+    const issue = profileError(form);
+    if (issue) return error(issue);
+    if (
+      await save(
+        (d) => ({ ...d, profile: { ...cleanProfile(form), answers: d.profile.answers } }),
+        "Profile saved",
+      )
+    )
+      show(false);
+  }
+  const rows = [
+    ["Name", p.name],
+    ["Email", p.email],
+    ["Phone", p.phone],
+    ["Location", p.city],
+    ["Skills", p.skills],
+    ["About you", p.summary],
+    ["Work & projects", p.experience],
+    ["Education & training", p.education],
+    ["Portfolio", p.website],
+    ["LinkedIn", p.linkedin],
+    ["GitHub", p.github],
+  ].filter(([, v]) => v);
+  return (
+    <>
+      <section class="panel stack">
+        <div class="split">
+          <h2>Personal details</h2>
+          <Button
+            kind="soft sm"
+            icon={rows.length ? PenLine : Plus}
+            onClick={() => {
+              set(p);
+              error("");
+              show(true);
+            }}
+          >
+            {rows.length ? "Edit profile" : "Add details"}
+          </Button>
+        </div>
+        {rows.length ? (
+          <dl class="profile-list">
+            {rows.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd class="prose">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p class="muted">
+            Add only what you want to reuse. UpNext can start with a résumé, a public GitHub profile or
+            details you enter here.
+          </p>
+        )}
+      </section>
+      <section class="panel">
+        <OptionRow
+          icon={FileText}
+          title="Résumés & files"
+          body={
+            documents.length
+              ? documents.map((doc) => doc.name).join(", ")
+              : "Upload a résumé and review your details"
+          }
+          href="#profile/documents"
+        />
+        <OptionRow
+          icon={SlidersHorizontal}
+          title="Job preferences"
+          body={searchLabel(data.prefs)}
+          href="#profile/preferences"
+        />
+        <OptionRow
+          icon={FileCheck2}
+          title="Saved answers"
+          body="Reuse responses you have reviewed"
+          href="#profile/answers"
+        />
+      </section>
+      {edit && (
+        <Modal title="Edit profile" className="wide" close={() => show(false)} locked={reading || saving}>
+          <form class="stack" onSubmit={submit}>
+            <Links profile={form} set={set} />
+            {form.github && (
+              <Button kind="outline" busy={reading} onClick={lookup}>
+                Read public GitHub details
+              </Button>
+            )}
+            {note && <p class="hint">{note}</p>}
+            <Personal profile={form} set={set} />
+            <ErrorText>{err}</ErrorText>
+            <Button type="submit" arrow busy={saving} disabled={reading}>
+              Save profile
+            </Button>
+          </form>
+        </Modal>
+      )}
+    </>
+  );
+}
+function Preferences() {
+  const { data, save, saving, startSearch } = useApp();
+  const [prefs, update] = useState(data.prefs),
+    [err, error] = useState("");
+  async function submit(e) {
+    e.preventDefault();
+    if (!prefs.sources.length || prefs.sources.length > 12)
+      return error("Choose between one and twelve sources.");
+    if (
+      prefs.sources.some(
+        (s) => !Object.hasOwn(boards, s) && !/^(greenhouse|lever):[a-z0-9][a-z0-9_-]{0,46}$/.test(s),
+      )
+    )
+      return error("Use a company board name like greenhouse:company.");
+    error("");
+    const changed = await save((d) => ({ ...d, prefs }), "Search preferences saved");
+    if (changed && e.submitter?.value === "search") startSearch(prefs);
+  }
+  return (
+    <form class="panel stack" onSubmit={submit}>
+      <h2>Job preferences</h2>
+      <p class="hint">
+        Separate roles or locations with commas. Leave a field blank to stay open to more options.
+      </p>
+      <SearchFields value={prefs} set={update} advanced />
+      <Sources value={prefs} set={update} />
+      <ErrorText>{err}</ErrorText>
+      <div class="actions">
+        <Button type="submit" busy={saving}>
+          Save preferences
+        </Button>
+        <Button kind="outline" type="submit" value="search" disabled={saving} arrow>
+          Save & search
+        </Button>
+      </div>
+    </form>
+  );
+}
+function Documents() {
+  const { data, documents, mutate, saving } = useApp();
+  const [form, set] = useState(data.profile),
+    [upload, select] = useState(null),
+    [review, show] = useState(false),
+    [reading, busy] = useState(false),
+    [err, error] = useState(""),
+    [remove, ask] = useState(null);
+  async function attach(e) {
+    e.preventDefault();
+    if (review && profileError(form)) return error(profileError(form));
+    const ok = await mutate(async (user) => {
+      const docs = await api("documents", upload.document);
+      if (!review) return { ...user, documents: docs };
+      try {
+        return await api(
+          "state",
+          {
+            version: user.version,
+            data: { ...user.data, profile: { ...cleanProfile(form), answers: user.data.profile.answers } },
+          },
+          { method: "PUT" },
+        );
+      } catch (e) {
+        await api("remove-document", { id: docs[0].id });
+        throw e;
+      }
+    }, "Document saved");
+    if (ok) {
+      select(null);
+      show(false);
+      error("");
+    }
+  }
+  return (
+    <>
+      <form class="panel stack" onSubmit={attach}>
+        <h2>Résumés & files</h2>
+        <p class="hint">
+          Choose which document goes with each application. Only attach files you want the recipient to see.
+        </p>
+        <Upload
+          file={upload?.document}
+          onBusy={busy}
+          onChange={(item) => {
+            select(item);
+            set(fillGaps(data.profile, item?.fields || {}));
+            show(!!item && Object.keys(item.fields).length > 0);
+            error("");
+          }}
+          onError={error}
+        />
+        {upload && (
+          <>
+            <p class="hint">{upload.note}</p>
+            <CheckField checked={review} onChange={show}>
+              Review and update profile details too
+            </CheckField>
+            {review && (
+              <>
+                <Links profile={form} set={set} />
+                <Personal profile={form} set={set} />
+              </>
+            )}
+            <Button type="submit" busy={saving} disabled={reading}>
+              Save document{review ? " & profile" : ""}
+            </Button>
+          </>
+        )}
+        <ErrorText>{err}</ErrorText>
+        {documents.map((doc) => (
+          <div class="file-line" key={doc.id}>
+            <FileText />
+            <span>
+              {doc.name}
+              <small>{Math.ceil(doc.size / 1024)} KB</small>
+            </span>
+            <IconButton icon={Download} label={"Download " + doc.name} href={docLink(doc.id)} />
+            <IconButton icon={Trash2} label={"Delete " + doc.name} onClick={() => ask(doc)} />
+          </div>
+        ))}
+      </form>
+      {remove && (
+        <Modal title="Delete this document?" close={() => ask(null)}>
+          <div class="stack">
+            <p>
+              {remove.name} will be removed from this workspace. Messages already sent will keep their
+              attachments.
+            </p>
+            <Button
+              busy={saving}
+              kind="danger"
+              onClick={async () => {
+                if (
+                  await mutate(
+                    async (user) => ({
+                      ...user,
+                      documents: await api("remove-document", { id: remove.id }),
+                    }),
+                    "Document deleted",
+                  )
+                )
+                  ask(null);
+              }}
+            >
+              Delete document
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+function Answers() {
+  const { data, save, saving } = useApp();
+  const [item, set] = useState(null),
+    [remove, ask] = useState(null);
+  const newAnswer = () => set({ id: uid(), question: "", answer: "" });
+  const list = data.profile.answers;
+  async function submit(e) {
+    e.preventDefault();
+    if (!trim(item.question) || !trim(item.answer)) return;
+    if (
+      await save(
+        (d) => ({
+          ...d,
+          profile: { ...d.profile, answers: [item, ...d.profile.answers.filter((a) => a.id !== item.id)] },
+        }),
+        "Answer approved and saved",
+      )
+    )
+      set(null);
+  }
+  return (
+    <>
+      <section class="panel stack">
+        <div class="split">
+          <h2>Saved answers</h2>
+          <Button kind="soft sm" onClick={newAnswer} icon={Plus}>
+            Add answer
+          </Button>
+        </div>
+        <p class="hint">
+          Keep answers you’ve reviewed, like when you’re available to start. They’ll appear beside your
+          application drafts.
+        </p>
+        {list.map((a) => (
+          <div class="answer-row" key={a.id}>
+            <span>
+              <strong>{a.question}</strong>
+              <p class="prose muted">{a.answer}</p>
+            </span>
+            <IconButton label="Edit answer" icon={PenLine} onClick={() => set(a)} />
+            <IconButton icon={Trash2} label="Delete answer" onClick={() => ask(a)} />
+          </div>
+        ))}
+      </section>
+      {item && (
+        <Modal title="Review an answer" close={() => set(null)}>
+          <form class="stack" onSubmit={submit}>
+            <Field
+              label="Question"
+              placeholder="When can you start?"
+              required
+              maxLength={300}
+              value={item.question}
+              onValue={(question) => set({ ...item, question })}
+            />
+            <Field
+              label="Your answer"
+              required
+              rows={5}
+              as="textarea"
+              maxLength={3000}
+              value={item.answer}
+              onValue={(answer) => set({ ...item, answer })}
+            />
+            <Button type="submit" busy={saving} disabled={!trim(item.question) || !trim(item.answer)}>
+              Approve and save
+            </Button>
+          </form>
+        </Modal>
+      )}
+      {remove && (
+        <Modal title="Delete this answer?" close={() => ask(null)}>
+          <div class="stack">
+            <p>{remove.question}</p>
+            <Button
+              kind="danger"
+              onClick={async () => {
+                if (
+                  await save(
+                    (d) => ({
+                      ...d,
+                      profile: {
+                        ...d.profile,
+                        answers: d.profile.answers.filter((a) => a.id !== remove.id),
+                      },
+                    }),
+                    "Answer removed",
+                  )
+                )
+                  ask(null);
+              }}
+            >
+              Delete answer
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+export function Connections({ mailOnly = false, done }) {
+  const { credentials, connect, toast } = useApp();
+  const [form, set] = useState(credentials);
+  const bind = (key) => ({ value: form[key], onValue: (v) => set({ ...form, [key]: v }) });
+  const secure = window.isSecureContext;
+  const privateHint =
+    "Keys and app passwords stay in this tab until you reload or disconnect. Each request goes through this UpNext server. Only use a host you trust.";
+  if (!secure)
+    return (
+      <div class="panel">
+        <h2>Secure connection required</h2>
+        <p>Use HTTPS or localhost to enable email or AI.</p>
+      </div>
+    );
+  return (
+    <>
+      <form
+        class={mailOnly ? "stack" : "panel stack"}
+        onSubmit={(e) => {
+          e.preventDefault();
+          connect({ ...credentials, email: trim(form.email), password: trim(form.password) });
+          done?.();
+          toast("Gmail details set for this tab");
+        }}
+      >
+        {!mailOnly && <h2>Email</h2>}
+        <p>
+          Use Gmail to send a reviewed message with your selected résumé. You can also open a draft in your
+          own email app.
+        </p>
+        <p class="hint">{privateHint}</p>
+        <Field
+          label="Gmail address"
+          type="email"
+          autoComplete="off"
+          required
+          placeholder="you@gmail.com"
+          {...bind("email")}
+        />
+        <Field
+          label="Google app password"
+          type="password"
+          required
+          autoComplete="off"
+          placeholder="16-character app password"
+          minLength={16}
+          {...bind("password")}
+        />
+        <a
+          class="text-link"
+          href="https://support.google.com/accounts/answer/185833"
+          target="_blank"
+          rel="noreferrer"
+        >
+          How to get an app password <ArrowUpRight />
+        </a>
+        <p class="hint">Use a dedicated app password. Gmail checks it when you send your first message.</p>
+        <div class="actions">
+          <Button type="submit">Use Gmail in this tab</Button>
+          {credentials.password && (
+            <Button
+              kind="outline"
+              onClick={() => {
+                set({ ...form, email: "", password: "" });
+                connect({ ...credentials, email: "", password: "" });
+                toast("Gmail disconnected");
+              }}
+            >
+              Disconnect
+            </Button>
+          )}
+        </div>
+      </form>
+      {!mailOnly && (
+        <form
+          class="panel stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            connect({ ...credentials, key: trim(form.key), model: trim(form.model) });
+            toast("AI enabled for this tab");
+          }}
+        >
+          <h2>Optional AI</h2>
+          <p>
+            Use your own OpenAI key for job fit explanations and drafts. Each action asks first. Your
+            provider bills you directly.
+          </p>
+          <Field
+            label="OpenAI API key"
+            type="password"
+            autoComplete="off"
+            placeholder="sk-…"
+            required
+            {...bind("key")}
+          />
+          <Field label="Model" required pattern={"[a-zA-Z0-9_.\\-]+"} maxLength={90} {...bind("model")} />
+          <a class="text-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">
+            Manage provider keys <ArrowUpRight />
+          </a>
+          <div class="actions">
+            <Button type="submit" disabled={!trim(form.key) || !trim(form.model)}>
+              Use key in this tab
+            </Button>
+            {credentials.key && (
+              <Button
+                kind="outline"
+                onClick={() => {
+                  set({ ...form, key: "" });
+                  connect({ ...credentials, key: "" });
+                  toast("AI disabled");
+                }}
+              >
+                Disconnect
+              </Button>
+            )}
+          </div>
+        </form>
+      )}
+      {!mailOnly && (
+        <section class="panel stack">
+          <h2>Application forms</h2>
+          <FormHelper />
+        </section>
+      )}
+    </>
+  );
+}
+function AccessData() {
+  const { data, documents, exit, saving } = useApp();
+  const [code, set] = useState(""),
+    [dialog, show] = useState(""),
+    [loading, busy] = useState(false),
+    [err, error] = useState(""),
+    [confirm, type] = useState("");
+  async function perform(action) {
+    busy(true);
+    error("");
+    try {
+      if (action === "code") {
+        const out = await api("code", {});
+        set(out.code);
+        show("");
+      }
+      if (action === "export") {
+        const files = await Promise.all(
+          documents.map(async (d) => {
+            const r = await fetch(docLink(d.id));
+            if (!r.ok) throw new Error("Couldn’t export all attachments. Please try again.");
+            return [d.name, new Uint8Array(await r.arrayBuffer())];
+          }),
+        );
+        const { zipSync, strToU8 } = await import("fflate");
+        const out = { "workspace.json": strToU8(JSON.stringify({ data, documents }, null, 2)) };
+        files.forEach(
+          ([name, bytes], i) =>
+            (out["documents/" + (i + 1) + "-" + name.replace(/[^a-z0-9._ -]/gi, "_")] = bytes),
+        );
+        download(new Blob([zipSync(out, { level: 1 })], { type: "application/zip" }), "upnext-export.zip");
+      }
+      if (action === "delete" || action === "logout") {
+        if (action === "delete") await api("session", { confirm: true }, { method: "DELETE" });
+        else await api("logout", {});
+        exit();
+      }
+    } catch (e) {
+      error(e.message);
+    } finally {
+      busy(false);
+    }
+  }
+  return (
+    <>
+      <section class="panel stack">
+        <h2>Access & data</h2>
+        <p>
+          Your profile, applications and documents are saved on this UpNext server. This browser stays
+          signed in until you sign out or its session expires.
+        </p>
+        <p class="hint">
+          Before switching browsers or clearing site data, create an access code and keep it private. Anyone
+          with this code can open your workspace.
+        </p>
+        {code && (
+          <div class="access-code stack compact">
+            <code>{code}</code>
+            <Copy value={code} label="Copy access code" />
+            <p class="hint">
+              Keep this somewhere safe. On another device, open the same server and choose Open workspace.
+            </p>
+          </div>
+        )}
+        <Button kind="outline" disabled={loading || saving} icon={KeyRound} onClick={() => show("code")}>
+          Create a new access code
+        </Button>
+        <OptionRow
+          icon={Download}
+          title="Export my data"
+          body="ZIP with profile, jobs, activity and documents"
+          disabled={loading || saving}
+          onClick={() => perform("export")}
+        />
+        <OptionRow
+          icon={LogOut}
+          title="Sign out"
+          body="Open a different workspace on this device"
+          disabled={loading || saving}
+          onClick={() => show("logout")}
+        />
+        <OptionRow
+          icon={Trash2}
+          title="Delete workspace"
+          body="Permanently delete your data on this server"
+          disabled={loading || saving}
+          onClick={() => show("delete")}
+        />
+        {!dialog && <ErrorText>{err}</ErrorText>}
+      </section>
+      {dialog && (
+        <Modal
+          locked={loading}
+          title={
+            dialog === "delete"
+              ? "Delete your workspace?"
+              : dialog === "code"
+                ? "Create a private code?"
+                : "Sign out?"
+          }
+          close={() => {
+            show("");
+            type("");
+            error("");
+          }}
+        >
+          <div class="stack">
+            {dialog === "delete" ? (
+              <>
+                <p>
+                  All saved documents, applications, drafts, routines and profile data will be permanently
+                  deleted. Messages already delivered cannot be recalled.
+                </p>
+                <Field label="Type DELETE to confirm" value={confirm} onValue={type} />
+              </>
+            ) : dialog === "code" ? (
+              <p>
+                This replaces your previous code. Already signed-in devices keep access. Copy the new code
+                before you leave.
+              </p>
+            ) : (
+              <p>
+                You need a saved access code or another signed-in device to return. Scheduled routines will
+                keep running on the server.
+              </p>
+            )}
+            <ErrorText>{err}</ErrorText>
+            <div class="actions">
+              <Button
+                kind="outline"
+                onClick={() => {
+                  show("");
+                  type("");
+                  error("");
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                busy={loading}
+                disabled={dialog === "delete" && confirm !== "DELETE"}
+                kind={dialog === "delete" ? "danger" : ""}
+                onClick={() => perform(dialog)}
+              >
+                {dialog === "code"
+                  ? "Create code"
+                  : dialog === "delete"
+                    ? "Delete permanently"
+                    : "I have a code, sign out"}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+export function Profile() {
+  const { data, arg, go, startTour, returnToJob } = useApp();
+  const page = sections.some(([key]) => key === arg) ? arg : "personal";
+  const Panel = {
+    personal: Basic,
+    preferences: Preferences,
+    documents: Documents,
+    answers: Answers,
+    settings: Connections,
+    access: AccessData,
+  }[page];
+  return (
+    <>
+      {returnToJob && (
+        <a class="text-link back-link" href={"#" + returnToJob}>
+          <ArrowLeft />
+          {returnToJob.startsWith("apply/") ? "Back to application" : "Back to job"}
+        </a>
+      )}
+      <Head title="Profile">
+        <Button kind="outline" icon={Compass} onClick={startTour}>
+          Take a tour
+        </Button>
+      </Head>
+      <div class="columns profile-columns">
+        <section class="panel profile-tabs">
+          <div class="profile-summary" data-tip="profile-summary">
+            <span class="avatar">{initials(data.profile.name) || <UserRound />}</span>
+            <div>
+              <h3>{data.profile.name || "Your profile"}</h3>
+              <small>{data.profile.email || data.prefs.role || "UpNext"}</small>
+            </div>
+          </div>
+          <nav aria-label="Profile sections">
+            {sections.map(([key, name, Icon]) => (
+              <a
+                class="nav-item"
+                aria-current={page === key ? "page" : undefined}
+                href={"#profile/" + key}
+                key={key}
+              >
+                <Icon />
+                {name}
+              </a>
+            ))}
+          </nav>
+          <div class="profile-choice">
+            <Field
+              label="Profile section"
+              options={sections}
+              value={page}
+              onValue={(v) => go("profile/" + v)}
+            />
+          </div>
+        </section>
+        <div class="primary stack">
+          <Panel />
+        </div>
+      </div>
+    </>
+  );
+}

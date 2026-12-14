@@ -1,0 +1,147 @@
+import { findJobs, Problem, queryOf } from "./sources.js";
+import { makeTrack, sameJob, notice, applyNotice, plural, applicationText } from "../src/app/domain.js";
+const formats = new Map();
+function at(zone, date) {
+  if (!formats.has(zone)) {
+    if (formats.size > 128) formats.clear();
+    formats.set(
+      zone,
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        weekday: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    );
+  }
+  const { year, month, day, weekday, hour, minute } = Object.fromEntries(
+    formats
+      .get(zone)
+      .formatToParts(date)
+      .map(({ type, value }) => [type, value]),
+  );
+  return { day: year + "-" + month + "-" + day, weekday, time: hour + ":" + minute };
+}
+export function validateRoutine(r) {
+  if (
+    !r ||
+    !/^[-a-z0-9]{8,60}$/i.test(r.id) ||
+    !/^([01]\d|2[0-3]):[0-5]\d$/.test(r.time) ||
+    !["Daily", "Weekdays", "Weekly"].includes(r.frequency) ||
+    !["search", "save", "prepare"].includes(r.action) ||
+    !r.zone ||
+    typeof r.zone !== "string" ||
+    !["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].includes(r.weekday) ||
+    !Number.isFinite(Date.parse(r.since))
+  )
+    throw new Problem("Check the routine’s schedule.");
+  try {
+    at(r.zone, new Date());
+  } catch {
+    throw new Problem("Choose a valid time zone.");
+  }
+  queryOf(r.query);
+}
+// Compare calendar fields in the user's zone. A repeated DST hour must run just once.
+export function due(r, now = new Date()) {
+  if (!r.enabled) return false;
+  const local = at(r.zone, now);
+  if (local.time < r.time || r.lastDay === local.day) return false;
+  if (r.frequency === "Weekdays" && ["Sat", "Sun"].includes(local.weekday)) return false;
+  if (r.frequency === "Weekly" && r.weekday !== local.weekday) return false;
+  const created = at(r.zone, new Date(r.since));
+  return local.day > created.day || (local.day === created.day && created.time <= r.time);
+}
+export async function runSearch(r, search = findJobs) {
+  try {
+    const { jobs, total, failed } = await search(r.query);
+    return {
+      jobs: jobs.slice(0, 10).map((job) => ({ ...job, description: job.description?.slice(0, 650) })),
+      total,
+      failed,
+    };
+  } catch {
+    return {
+      jobs: [],
+      total: 0,
+      failed: [],
+      error: "No board responded. Check your sources and run again.",
+    };
+  }
+}
+export function applyRun(data, id, result, now = new Date(), scheduled = true) {
+  const r = data.routines.find((r) => r.id === id);
+  if (!r) return data;
+  const stamp = now.toISOString();
+  const { jobs, total, failed, error } = result;
+  const added = [];
+  if (r.action !== "search")
+    for (const job of jobs) {
+      if (data.tracks.some((t) => sameJob(t.job, job))) continue;
+      const t = makeTrack(job, r.action === "prepare" ? "Preparing" : "Saved", stamp);
+      if (r.action === "prepare") t.draft = applicationText(job, data.profile);
+      added.push(t);
+    }
+  const note =
+    error ||
+    [
+      plural(total, "match", "matches"),
+      r.action !== "search"
+        ? plural(added.length, "new " + (r.action === "prepare" ? "draft" : "save"))
+        : "",
+      failed.length ? failed.join(", ") + " unavailable" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const lastDay = scheduled || due(r, now) ? at(r.zone, now).day : r.lastDay;
+  const updated = { ...r, lastRun: stamp, lastDay, note, results: jobs };
+  return applyNotice(
+    {
+      ...data,
+      tracks: [...added, ...data.tracks],
+      routines: data.routines.map((v) => (v.id === id ? updated : v)),
+    },
+    notice(error ? "Routine needs attention" : r.name, note, "routines", stamp),
+  );
+}
+export function scheduler(store, search) {
+  const running = new Set();
+  async function run(id, routineId, scheduled = false, now = new Date()) {
+    const user = store.get(id),
+      r = user?.data.routines.find((r) => r.id === routineId);
+    if (!r) throw new Problem("Routine not found.", 404);
+    const key = id + ":" + routineId;
+    if (running.has(key)) throw new Problem("This routine is already running.", 409);
+    if (scheduled && !due(r, now)) return;
+    running.add(key);
+    try {
+      const result = await runSearch(r, search);
+      // Refetch to retain work done in a second tab while the search ran.
+      const fresh = store.get(id);
+      const current = fresh?.data.routines.find((v) => v.id === r.id);
+      if (!current || JSON.stringify(r) !== JSON.stringify(current))
+        throw new Problem("The routine changed. Run the updated search.", 409);
+      return store.save(id, applyRun(fresh.data, r.id, result, now, scheduled), fresh.version);
+    } finally {
+      running.delete(key);
+    }
+  }
+  async function tick(now = new Date()) {
+    for (const { id } of store.scheduled()) {
+      const user = store.get(id);
+      for (const r of user?.data.routines || []) {
+        if (due(r, now))
+          try {
+            await run(id, r.id, true, now);
+          } catch {
+            /* A changed or deleted schedule will be checked on the next pass. */
+          }
+      }
+    }
+  }
+  return { run, tick };
+}

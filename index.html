@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f5f5f7" />
+    <meta
+      name="description"
+      content="UpNext is a free, open-source job search assistant. Find roles that fit, prepare applications, and keep track of every follow-up."
+    />
+    <title>UpNext — Find your next role</title>
+    <link rel="icon" href="/upnext.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <div class="intro" aria-hidden="true">
+      <img src="/upnext.svg" width="64" height="64" alt="" />
+      <div class="digits"><span></span><span></span><span>0</span></div>
+    </div>
+    <header class="app-nav app-nav--active">
+      <div class="menu-shade" hidden></div>
+      <div class="app-nav__bar">
+        <a class="app-nav__logo brand" href="#home" aria-label="UpNext home"
+          ><img src="/upnext.svg" alt="" /><span>UpNext</span></a
+        >
+        <nav class="app-nav__links" aria-label="Main">
+          <a class="app-nav__link" href="#discover">Discover</a>
+          <a class="app-nav__link" href="#how-it-works">How it works</a>
+          <a class="app-nav__link" href="#ai">AI</a>
+          <a class="app-nav__link" href="#routines">Routines</a>
+        </nav>
+        <div class="app-nav__right">
+          <button class="app-nav__sign-in" data-preview>Preview</button>
+          <a class="pill" href="/app/">Get started</a>
+          <button
+            class="app-nav__menu-button"
+            aria-expanded="false"
+            aria-label="Menu"
+            aria-controls="navigation"
+          >
+            <span></span><span></span>
+          </button>
+        </div>
+      </div>
+      <nav id="navigation" hidden aria-label="Mobile navigation" data-lenis-prevent>
+        <div class="menu-links"></div>
+        <hr />
+        <button class="pill large secondary" data-preview>Preview</button>
+      </nav>
+    </header>
+    <div class="scroll-ruler" aria-hidden="true"><canvas></canvas></div>
+    <main id="home" class="home">
+      <div class="story">
+        <div class="story__stage">
+          <canvas class="story-scene" aria-hidden="true"></canvas>
+
+          <section class="hero is-on">
+            <div class="container hero__container" data-tall>
+              <h1 class="hero__title" aria-label="Find your next role. Now make it yours.">
+                <span class="hero__title-group-1" aria-hidden="true"
+                  ><span>Find your</span><br /><span>next role</span></span
+                >
+                <span class="hero__title-group-2" aria-hidden="true"
+                  ><span>Now make</span><br /><span
+                    >it (<span class="hero__marquee"
+                      ><span class="hero__marquee-size" data-word="yours"></span
+                      ><span class="hero__marquee-track"
+                        ><span class="hero__marquee-word">yours</span
+                        ><span class="hero__marquee-word">yours</span></span
+                      ></span
+                    >)</span
+                  ></span
+                >
+              </h1>
+              <div class="hero__texts">
+                <p class="hero__text-1">
+                  UpNext finds jobs that fit your profile, helps you apply and keeps track of every
+                  follow-up.
+                </p>
+                <p class="hero__text-2">
+                  Run a search now or wake up to a shortlist, even with your laptop off.
+                </p>
+                <p class="hero__text-3">Free &amp; open source</p>
+              </div>
+            </div>
+          </section>
+          <section class="library" id="discover">
+            <div class="library__frame" data-tall>
+              <div class="library__wall" data-story="wall"></div>
+              <div class="container grid library__container">
+                <div class="library__text">
+                  <div class="library__heading">
+                    <h2 class="library__title">Start with<br />the right roles</h2>
+                    <div class="library__copy">
+                      <p class="library__copy-1">
+                        Choose the roles, locations and pay range that work for you.
+                      </p>
+                      <p class="library__copy-2">
+                        See how each job fits and what’s missing before you apply.
+                      </p>
+                    </div>
+                  </div>
+                  <a class="pill" href="/app/#jobs">Explore jobs</a>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="categories" id="workflow" aria-label="Job search steps">
+            <div class="container categories__body">
+              <div class="categories__cards">
+                <div class="categories__field" data-story="categories"></div>
+              </div>
+              <div class="categories__list">
+                <div class="categories__ruler ticks" aria-hidden="true"></div>
+                <div class="categories__rows">
+                  <span class="categories__arrow" aria-hidden="true">→</span>
+                  <ol class="categories__items">
+                    <li><button>Discover</button></li>
+                    <li><button>Compare</button></li>
+                    <li><button>Save</button></li>
+                    <li><button>Prepare</button></li>
+                    <li><button>Apply</button></li>
+                    <li><button>Reach out</button></li>
+                    <li><button>Follow up</button></li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="shortcut">
+            <div class="shortcut__ride">
+              <h2 class="shortcut__title">
+                Fill in your details once. Make every application (personal).
+              </h2>
+            </div>
+          </section>
+          <section class="customization" id="how-it-works" aria-label="How it works">
+            <div class="customization__panel" data-story="panel" aria-hidden="true"></div>
+            <div class="customization__later" data-story="panel-later" aria-hidden="true"></div>
+            <div class="customization__caption" aria-hidden="true">My shortlist</div>
+            <div class="customization__steps">
+              <div class="customization__ruler ticks" aria-hidden="true"></div>
+              <div class="customization__view">
+                <ol class="customization__list">
+                  <li class="customization__step">
+                    <button class="customization__pick">
+                      <span class="customization__number">01</span>
+                      <span class="customization__copy"
+                        ><span class="customization__name">Add your profile</span
+                        ><span class="customization__text"
+                          >Start with a résumé, LinkedIn or GitHub. Review what we found and correct
+                          anything we missed.</span
+                        ></span
+                      >
+                    </button>
+                  </li>
+                  <li class="customization__step">
+                    <button class="customization__pick">
+                      <span class="customization__number">02</span>
+                      <span class="customization__copy"
+                        ><span class="customization__name">Choose a role</span
+                        ><span class="customization__text"
+                          >Paste a job link or pick a match. Check the requirements against your
+                          experience.</span
+                        ></span
+                      >
+                    </button>
+                  </li>
+                  <li class="customization__step">
+                    <button class="customization__pick">
+                      <span class="customization__number">03</span>
+                      <span class="customization__copy"
+                        ><span class="customization__name">Make it personal</span
+                        ><span class="customization__text"
+                          >Reuse answers you’ve approved, choose your résumé and review the cover
+                          letter.</span
+                        ></span
+                      >
+                    </button>
+                  </li>
+                  <li class="customization__step">
+                    <button class="customization__pick">
+                      <span class="customization__number">04</span>
+                      <span class="customization__copy"
+                        ><span class="customization__name">Apply &amp; track</span
+                        ><span class="customization__text"
+                          >Fill supported forms or send an email. Keep confirmations, replies and
+                          interview dates together.</span
+                        ></span
+                      >
+                    </button>
+                  </li>
+                </ol>
+              </div>
+            </div>
+            <h2 class="customization__more">
+              <span>→ One profile.</span><span class="customization__line--in">A different</span
+              ><span class="customization__line--in">application</span
+              ><span class="customization__line--right">for every</span
+              ><span class="customization__line--end">(role)</span>
+            </h2>
+          </section>
+          <section class="distortion" id="preferences">
+            <h2 class="distortion__title">Search on<br />your terms</h2>
+            <div class="distortion__controls">
+              <div class="switch filters" aria-label="Job type examples">
+                <button>All</button><button>Internship</button><button>Full-time</button
+                ><button>Contract</button>
+              </div>
+              <div class="distortion__amount" aria-label="Example minimum match filter">
+                <span class="distortion__fill"></span><span class="distortion__label">Min. match</span
+                ><span class="distortion__value"></span>
+              </div>
+            </div>
+          </section>
+          <section class="agents" id="ai">
+            <div class="agents__frame" data-tall>
+              <div class="agents__panel" data-story="agents-panel"></div>
+              <div class="agents__grown" data-story="agents-frame"></div>
+              <div class="agents__shot" data-story="agents-shot"></div>
+              <div class="agents__picture" data-story="agents-picture"></div>
+              <div class="agents__words">
+                <h2 class="agents__title">
+                  Use AI with<br />your own<br /><span class="agents__title-arrow">→ </span>key
+                </h2>
+                <p class="agents__text agents__text--first">
+                  Ask AI to explain a match or draft a message using your experience.
+                </p>
+                <p class="agents__text agents__text--second">Review each draft before sending.</p>
+                <div class="providers" aria-hidden="true">
+                  <span>Résumé</span><span>Cover letter</span><span>Outreach</span>
+                </div>
+              </div>
+              <div class="agents__chat" aria-label="Example assistant conversation">
+                <div class="agents__head">
+                  <span class="brand"><img src="/upnext.svg" alt="" />UpNext</span>
+                  <span class="agents__label agents__label--times">×</span> Assistant
+                  <span class="agents__label agents__label--state">Preview</span>
+                </div>
+                <div class="messages"></div>
+                <div class="prompt"><span>Ask UpNext…</span><b>↵</b></div>
+              </div>
+            </div>
+          </section>
+          <section class="devices" id="devices">
+            <div class="devices__phone" data-story="devices-phone"></div>
+            <div class="devices__words">
+              <h2 class="devices__title">On every<br />→ device</h2>
+              <div class="devices__copy">
+                <p>Save a role on your phone. Finish the application on your laptop.</p>
+                <p>When a portal needs you to sign in, UpNext shows you where to pick up.</p>
+              </div>
+            </div>
+          </section>
+          <section class="export" id="routines">
+            <div class="export__frame" data-tall>
+              <div class="export__formats" data-story="export-room">
+                <div class="outline"></div>
+                <div class="outline wide"></div>
+              </div>
+              <div class="export__words">
+                <h2 class="export__title">Set it once.<br />→ Run daily</h2>
+                <div class="export__lower">
+                  <div class="export__controls" aria-label="Example search schedules">
+                    <div class="export__row">
+                      <div class="switch frequency">
+                        <button>Every day</button><button>Weekdays</button><button>Weekly</button>
+                      </div>
+                    </div>
+                    <div class="export__row">
+                      <div class="switch tasks" role="group" aria-label="Example routine action">
+                        <button>Find jobs</button><button>Draft emails</button><button>Both</button>
+                      </div>
+                      <div class="switch times" role="group" aria-label="Example start time">
+                        <button>8 AM</button><button>9 AM</button><button>6 PM</button>
+                      </div>
+                      <span class="export__kinds">Local time</span>
+                    </div>
+                  </div>
+                  <div class="export__copy">
+                    <p class="export__text">
+                      Schedule a search, check each match and save a shortlist while your devices are
+                      off.
+                    </p>
+                    <p class="export__text">
+                      Choose which steps run automatically and when UpNext should wait for your review.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="story__room" aria-hidden="true"></div>
+        <section class="start" data-story="start" id="start">
+          <div class="start__content">
+            <div class="start__words">
+              <h2 class="start__title" aria-label="Ready to see what’s next?">
+                Ready to see<br />what’s
+                <span class="start__bracket"
+                  >(<span class="hero__marquee"
+                    ><span class="hero__marquee-size" data-word="next"></span
+                    ><span class="hero__marquee-track"
+                      ><span class="hero__marquee-word">next</span
+                      ><span class="hero__marquee-word">next</span></span
+                    ></span
+                  >)?</span
+                >
+              </h2>
+              <p class="start__text">Start with a job title. No signup required.</p>
+            </div>
+            <div class="start__actions">
+              <a class="pill large" href="/app/">Get started</a
+              ><a class="pill secondary large" href="#how-it-works">How it works</a>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer class="app-footer">
+      <div class="app-footer__top">
+        <div class="app-footer__brand">
+          <p class="app-footer__line">Your next role<br />starts here</p>
+        </div>
+        <div class="app-footer__links">
+          <div class="app-footer__column">
+            <h3 class="app-footer__title">Product</h3>
+            <a href="#discover">Discover</a><a href="#how-it-works">How it works</a>
+          </div>
+          <div class="app-footer__column">
+            <h3 class="app-footer__title">Features</h3>
+            <a href="#ai">Optional AI</a><a href="#devices">Devices</a><a href="#routines">Routines</a>
+          </div>
+          <div class="app-footer__column">
+            <h3 class="app-footer__title">Explore</h3>
+            <button data-preview>Preview</button><a href="/app/">Get started</a
+            ><a href="#home">Back to top ↑</a>
+          </div>
+        </div>
+      </div>
+      <div class="app-footer__sign">
+        <a class="app-footer__lockup" href="#home" aria-label="UpNext home"
+          ><img class="app-footer__mark" src="/upnext.svg" alt="" /><span class="app-footer__wordmark"
+            >UpNext</span
+          ></a
+        >
+        <div class="app-footer__bottom">
+          <span class="app-footer__small">© 2026 UpNext</span>
+          <span class="app-footer__credit">Free &amp; open source</span>
+        </div>
+      </div>
+    </footer>
+    <dialog id="preview" aria-labelledby="preview-title" data-lenis-prevent>
+      <div class="dialog-top">
+        <h2 id="preview-title">UpNext preview</h2>
+        <button class="close" aria-label="Close">×</button>
+      </div>
+      <picture>
+        <source media="(max-width: 720px) and (orientation: portrait)" />
+        <img alt="Example UpNext workspace" />
+      </picture>
+      <div class="switch tour">
+        <button>Matches</button><button>Job details</button><button>Draft</button
+        ><button>Tracker</button>
+      </div>
+    </dialog>
+  </body>
+</html>
