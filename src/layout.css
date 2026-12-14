@@ -544,13 +544,12 @@ body {
 .hero__container {
   z-index: 2;
   color: var(--fg);
-  justify-content: center;
-  align-items: flex-start;
-  gap: clamp(1rem, 2.4vh, 1.75rem);
+  justify-content: space-between;
+  gap: clamp(1rem, 3svh, 2.5rem);
   flex-direction: column;
   min-height: 100%;
   padding-top: clamp(6rem, 14svh, 9rem);
-  padding-bottom: clamp(2rem, 8svh, 7rem);
+  padding-bottom: clamp(1.5rem, 3svh, 3rem);
   display: flex;
   position: relative;
 }
@@ -561,16 +560,17 @@ body {
   isolation: isolate;
 }
 .hero__title {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   font-family: var(--font-sans);
   font-weight: 500;
-  font-size: clamp(3.25rem, 8vw, 9rem);
+  font-size: clamp(2.25rem, 7.15vw, 9rem);
   line-height: var(--leading-h1);
-  row-gap: 0.17em;
+  row-gap: 0.16em;
 }
 .hero__title-group-2 {
-  color: #3d3d44;
-  font-size: 0.48em;
-  line-height: 1.04;
+  justify-self: end;
+  text-align: right;
 }
 .hero__title > span,
 .hero__texts > p {
@@ -589,11 +589,11 @@ body {
 }
 @media (width <= 640px) and (aspect-ratio <= 1) {
   .hero__container {
-    justify-content: flex-start;
-    padding-top: clamp(6.75rem, 18svh, 10rem);
+    padding-top: clamp(5.5rem, 12svh, 6.5rem);
   }
   .hero__title {
-    font-size: clamp(2.85rem, 14vw, 5.5rem);
+    grid-template-columns: minmax(0, 1fr);
+    font-size: clamp(2.2rem, 11.5vw, 4.5rem);
   }
 }
 .hero__marquee {
@@ -631,17 +631,29 @@ body {
   }
 }
 .hero__texts {
+  grid-template-columns: 26% 17% 17% minmax(0, 1fr);
   row-gap: 0.8rem;
   font-size: clamp(1rem, 1.35vw, 1.25rem);
   font-weight: 500;
   line-height: 1.45;
 }
 .hero__texts > p {
-  max-width: 39ch;
+  grid-column: 2 / -1;
+  max-width: 31ch;
 }
-.hero__note {
+.hero__texts > p:nth-child(2) {
+  grid-column-start: 3;
+}
+.hero__texts > .hero__note {
+  grid-column-start: 4;
   font-size: 0.875rem;
   font-weight: 600;
+}
+@media (width <= 640px) and (aspect-ratio <= 1) {
+  .hero__texts {
+    grid-template-columns: 0 1.25rem 1.25rem minmax(0, 1fr);
+    row-gap: 0.65rem;
+  }
 }
 .library {
   height: 100svh;
