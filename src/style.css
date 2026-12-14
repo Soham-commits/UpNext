@@ -618,7 +618,7 @@ dialog::backdrop {
     gap: 1rem;
   }
   .hero__title {
-    font-size: min(7.9vw, 16svh);
+    font-size: min(8vw, 13svh);
   }
   .hero__texts {
     row-gap: 0.4rem;
