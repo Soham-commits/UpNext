@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "preact/hooks";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preact/hooks";
 import { Check, X } from "lucide-preact";
 import { api } from "./client.js";
 import { Workspace, Button, IconButton, Modal } from "./parts.jsx";
@@ -10,6 +10,7 @@ import { JobDetail } from "./opportunity.jsx";
 import { Profile } from "./profile.jsx";
 import { Outreach, Composer } from "./outreach.jsx";
 import "./workspace.css";
+import "./deck.css";
 
 const routes = {
   home: "Home",
@@ -166,7 +167,7 @@ export function WorkspaceApp({ initial, exit }) {
       leave();
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (["job", "apply"].includes(page)) returnToJob.current = page + "/" + arg;
     else if (page !== "profile" || !returnToJob.current) {
       returnToJob.current = "";
@@ -182,14 +183,15 @@ export function WorkspaceApp({ initial, exit }) {
   function track(job, stage = "Saved") {
     return save(
       (d) => {
-        if (d.tracks.some((t) => sameJob(t.job, job))) return d;
-        const item = makeTrack(job, stage);
+        const existing = d.tracks.find((t) => sameJob(t.job, job));
+        if (existing && existing.stage !== "Found") return d;
+        const item = existing ? moveTrack(existing, stage) : makeTrack(job, stage);
         return applyNotice(
-          { ...d, tracks: [item, ...d.tracks] },
+          { ...d, tracks: [item, ...d.tracks.filter((t) => t !== existing)] },
           notice(
             stage === "Saved" ? "Job saved" : "Added to your tracker",
             job.title + " · " + job.company,
-            "job/" + job.id,
+            "job/" + item.job.id,
           ),
         );
       },
@@ -354,7 +356,9 @@ export function WorkspaceApp({ initial, exit }) {
                       (d) => ({
                         ...d,
                         tracks: d.tracks.filter((t) => !sameJob(t.job, dialog.job)),
-                        notices: d.notices.filter((n) => n.to !== "job/" + dialog.job.id),
+                        notices: d.notices.filter(
+                          (n) => n.to !== "job/" + dialog.job.id && n.to !== "apply/" + dialog.job.id,
+                        ),
                       }),
                       "Removed from tracker",
                     )

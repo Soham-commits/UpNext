@@ -444,41 +444,45 @@ export function SearchFields({ value: q, set, short = false, advanced = false })
           <Field label="Job type" options={[["", "Any"], ...jobTypes]} {...bind("type")} />
         </div>
       )}
-      {advanced && (
-        <>
-          <Field
-            label="Companies"
-            info="Comma-separated"
-            placeholder="Any company"
-            maxLength={180}
-            {...bind("company")}
-          />
-          <Field
-            label="Required keywords"
-            placeholder="Skills, experience, eligibility…"
-            maxLength={220}
-            {...bind("terms")}
-          />
-          <div class="pair">
-            <Field
-              type="number"
-              label="Minimum annual pay"
-              min="0"
-              step="any"
-              placeholder="Any"
-              {...bind("minPay")}
-            />
-            <Field
-              label="Currency"
-              options={["INR", "USD", "EUR", "GBP", "CAD", "AUD"]}
-              {...bind("currency")}
-            />
-          </div>
-          <p class="hint">
-            Only annual ranges in this currency count. The top of the range must meet your minimum.
-          </p>
-        </>
-      )}
+      {advanced && <AdvancedFilters value={q} set={set} />}
+    </>
+  );
+}
+export function AdvancedFilters({ value: q, set }) {
+  const bind = (key) => ({ value: q[key], onValue: (v) => set({ ...q, [key]: v }) });
+  return (
+    <>
+      <Field
+        label="Companies"
+        info="Comma-separated"
+        placeholder="Any company"
+        maxLength={180}
+        {...bind("company")}
+      />
+      <Field
+        label="Required keywords"
+        placeholder="Skills, experience, eligibility…"
+        maxLength={220}
+        {...bind("terms")}
+      />
+      <div class="pair">
+        <Field
+          type="number"
+          label="Minimum annual pay"
+          min="0"
+          step="any"
+          placeholder="Any"
+          {...bind("minPay")}
+        />
+        <Field
+          label="Currency"
+          options={["INR", "USD", "EUR", "GBP", "CAD", "AUD"]}
+          {...bind("currency")}
+        />
+      </div>
+      <p class="hint">
+        Only annual ranges in this currency count. The top of the range must meet your minimum.
+      </p>
     </>
   );
 }

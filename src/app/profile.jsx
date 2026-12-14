@@ -168,7 +168,7 @@ function Basic() {
   );
 }
 function Preferences() {
-  const { data, save, saving, startSearch } = useApp();
+  const { data, save, saving, startSearch, setQ, setFeed } = useApp();
   const [prefs, update] = useState(data.prefs),
     [err, error] = useState("");
   async function submit(e) {
@@ -184,6 +184,10 @@ function Preferences() {
     error("");
     const changed = await save((d) => ({ ...d, prefs }), "Search preferences saved");
     if (changed && e.submitter?.value === "search") startSearch(prefs);
+    else if (changed) {
+      setQ(prefs);
+      setFeed(null);
+    }
   }
   return (
     <form class="panel stack" onSubmit={submit}>

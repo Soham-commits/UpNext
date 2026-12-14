@@ -29,6 +29,15 @@ export function validState(data) {
     throw new Problem("Choose a valid job and stage.");
   if (data.routines.length > 12 || new Set(data.routines.map((r) => r.id)).size !== data.routines.length)
     throw new Problem("Use up to 12 distinct routines.");
+  if (
+    data.passed !== undefined &&
+    (!Array.isArray(data.passed) ||
+      data.passed.length > 5000 ||
+      data.passed.some((id) => typeof id !== "string" || id.length > 160))
+  )
+    throw new Problem("Check the list of passed jobs.");
+  if (data.jobView !== undefined && !["cards", "list"].includes(data.jobView))
+    throw new Problem("Choose a job view.");
   data.routines.forEach(validateRoutine);
   const json = JSON.stringify(data);
   if (Buffer.byteLength(json) > 5_000_000)

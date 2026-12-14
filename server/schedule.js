@@ -56,12 +56,14 @@ export function due(r, now = new Date()) {
   const created = at(r.zone, new Date(r.since));
   return local.day > created.day || (local.day === created.day && created.time <= r.time);
 }
-export async function runSearch(r, search = findJobs) {
+export async function runSearch(r, search = findJobs, passed = []) {
   try {
     const { jobs, total, failed } = await search(r.query);
+    const hidden = new Set(passed);
+    const available = jobs.filter((job) => !hidden.has(job.id));
     return {
-      jobs: jobs.slice(0, 10).map((job) => ({ ...job, description: job.description?.slice(0, 650) })),
-      total,
+      jobs: available.slice(0, 10).map((job) => ({ ...job, description: job.description?.slice(0, 650) })),
+      total: total - (jobs.length - available.length),
       failed,
     };
   } catch {
@@ -77,7 +79,9 @@ export function applyRun(data, id, result, now = new Date(), scheduled = true) {
   const r = data.routines.find((r) => r.id === id);
   if (!r) return data;
   const stamp = now.toISOString();
-  const { jobs, total, failed, error } = result;
+  const { total, failed, error } = result;
+  const hidden = new Set(data.passed);
+  const jobs = result.jobs.filter((job) => !hidden.has(job.id));
   const added = [];
   if (r.action !== "search")
     for (const job of jobs) {
@@ -89,7 +93,7 @@ export function applyRun(data, id, result, now = new Date(), scheduled = true) {
   const note =
     error ||
     [
-      plural(total, "match", "matches"),
+      plural(total - (result.jobs.length - jobs.length), "match", "matches"),
       r.action !== "search"
         ? plural(added.length, "new " + (r.action === "prepare" ? "draft" : "save"))
         : "",
@@ -119,7 +123,7 @@ export function scheduler(store, search) {
     if (scheduled && !due(r, now)) return;
     running.add(key);
     try {
-      const result = await runSearch(r, search);
+      const result = await runSearch(r, search, user.data.passed);
       // Refetch to retain work done in a second tab while the search ran.
       const fresh = store.get(id);
       const current = fresh?.data.routines.find((v) => v.id === r.id);

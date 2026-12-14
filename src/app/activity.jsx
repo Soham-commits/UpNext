@@ -1,4 +1,5 @@
-import { useState } from "preact/hooks";
+import { useState, useEffect } from "preact/hooks";
+import { browseJobs } from "./browse.js";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -157,14 +158,35 @@ function UpNext() {
   );
 }
 export function Home() {
-  const { data, startSearch, feed } = useApp();
+  const { data, startSearch, feed, setFeed, q } = useApp();
+  const [looking, waiting] = useState(!feed);
+  const [unavailable, failed] = useState(false);
+  useEffect(() => {
+    if (feed && Date.now() - Date.parse(feed.checkedAt) < 15 * 60_000) return;
+    const c = new AbortController();
+    waiting(true);
+    failed(false);
+    api("jobs", { ...q, refresh: true }, { signal: c.signal })
+      .then((result) => {
+        if (!c.signal.aborted) setFeed({ ...result, query: q, offset: result.jobs.length });
+      })
+      .catch(() => {
+        if (!c.signal.aborted) failed(true);
+      })
+      .finally(() => {
+        if (!c.signal.aborted) waiting(false);
+      });
+    return () => c.abort();
+  }, [q]);
   const first = trim(data.profile.name).split(/\s+/)[0];
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-  const preview = [...samples].sort(
+  const preview = browseJobs(samples, data).cards.sort(
     (a, b) => Number(matchingRole(b, data.prefs.role)) - Number(matchingRole(a, data.prefs.role)),
   );
-  const real = feed?.jobs.length ? feed.jobs : data.routines.find((r) => r.results?.length)?.results;
+  const results = feed?.jobs.length ? feed.jobs : data.routines.find((r) => r.results?.length)?.results;
+  const matches = browseJobs(results || [], data).cards;
+  const real = matches.length ? matches : null;
   const recent = [...data.tracks].sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 3);
   const day = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
   return (
@@ -187,14 +209,32 @@ export function Home() {
               <TrackList items={recent} />
             </section>
           )}
-          <section>
-            <SectionTitle
-              title={real ? "Recent results" : "Explore example jobs"}
-              to={real ? "#jobs" : "#jobs/examples"}
-              action="View all"
-            />
-            <JobList illustrated={!real} jobs={(real || preview).slice(0, 3)} />
-          </section>
+          {(looking || real || preview.length > 0) && (
+            <section>
+              <SectionTitle
+                title={looking || real ? "Latest openings" : "Explore example jobs"}
+                to={looking || real ? "#jobs" : "#jobs/examples"}
+                action="View all"
+              />
+              {looking && !real ? (
+                <p class="hint" role="status">
+                  Checking your job boards…
+                </p>
+              ) : (
+                <>
+                  {!real && (
+                    <p class="hint example-fallback">
+                      {unavailable
+                        ? "The live boards didn’t respond."
+                        : "No new openings match this search right now."}{" "}
+                      Try these practice roles.
+                    </p>
+                  )}
+                  <JobList illustrated jobs={(real || preview).slice(0, 3)} />
+                </>
+              )}
+            </section>
+          )}
         </div>
         <aside class="rail">
           <section class="panel preference-summary">

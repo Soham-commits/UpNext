@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { listingReference, startApplication } from "./browse.js";
 import {
   ArrowRight,
   ArrowLeft,
@@ -467,17 +468,21 @@ function Application({ job, item }) {
   );
 }
 export function JobDetail() {
-  const { arg, page, data, go, openJob, jobById, tracked, back, setStage, open } = useApp();
+  const { arg, page, data, go, openJob, jobById, tracked, back, setStage, open, save, saving } = useApp();
   const base = jobById(arg);
+  const reference =
+    base?.board && base.listingId
+      ? { board: base.board, id: base.listingId }
+      : !base && listingReference(arg);
   const [full, put] = useState(null),
     [issue, fail] = useState(""),
     [expired, expire] = useState(false),
-    [inspecting, read] = useState(!!base?.board);
+    [inspecting, read] = useState(!!reference);
   const applying = page === "apply";
   useEffect(() => {
     let active = true;
-    if (base?.board && base.listingId)
-      api("details", { board: base.board, id: base.listingId })
+    if (reference)
+      api("details", reference)
         .then((j) => {
           if (active) put(j);
         })
@@ -496,10 +501,16 @@ export function JobDetail() {
         });
     return () => (active = false);
   }, [arg]);
-  if (!base)
+  if (!base && !full && inspecting)
+    return (
+      <div role="status" class="loading">
+        Reading the job description…
+      </div>
+    );
+  if (!base && !full)
     return (
       <Empty
-        title="This role isn’t saved"
+        title={issue ? "Listing unavailable" : "This role isn’t saved"}
         action={
           <Button href="#jobs" arrow>
             Find jobs
@@ -555,7 +566,18 @@ export function JobDetail() {
                 </Button>
               ) : (
                 !expired && (
-                  <Button arrow onClick={() => openJob(job, true)}>
+                  <Button
+                    arrow
+                    disabled={saving}
+                    onClick={async () => {
+                      if (
+                        (!item || ["Found", "Saved"].includes(item.stage)) &&
+                        !(await save((d) => startApplication(d, job)))
+                      )
+                        return;
+                      openJob(job, true);
+                    }}
+                  >
                     {item?.draft ? "Continue application" : "Prepare application"}
                   </Button>
                 )

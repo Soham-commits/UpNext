@@ -147,6 +147,8 @@ export const blank = (profile = {}, prefs = {}) => ({
   profile: { ...initialProfile, ...profile },
   prefs: { ...initialPrefs, ...prefs },
   tracks: [],
+  passed: [],
+  jobView: "cards",
   searches: [],
   routines: [],
   notices: [],

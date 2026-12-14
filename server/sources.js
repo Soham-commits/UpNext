@@ -133,7 +133,7 @@ export function asJob(entry, key) {
   const { vendor, slug, company } = config(key);
   const lever = vendor === "lever";
   const place = strings(lever ? entry.categories?.location : entry.location?.name);
-  const location = /^(n\/?a|null|undefined|-+)$/i.test(place) ? "" : place;
+  const location = /^(n\/?a|null|undefined|-+|hybrid|remote|on[- ]?site)$/i.test(place) ? "" : place;
   const url = webLink(lever ? entry.hostedUrl : entry.absolute_url);
   const title = strings(lever ? entry.text : entry.title);
   if (
@@ -152,7 +152,7 @@ export function asJob(entry, key) {
   const work = [
       entry.workplaceType,
       title,
-      location,
+      place,
       metadata(/workplace|work (mode|arrangement)|remote/i),
     ].join(" "),
     type = [title, entry.categories?.commitment, metadata(/employment type|job type|commitment/i)].join(
@@ -200,6 +200,8 @@ export function asJob(entry, key) {
     location,
     mode,
     type: jobType,
+    posted: entry.first_published || entry.createdAt || null,
+    expires: entry.application_deadline || null,
     updated: entry.updated_at || entry.createdAt || null,
     ...salary,
     ...(desc ? { description: desc } : {}),
@@ -214,36 +216,41 @@ async function boardJobs(key, read, content) {
   if (!Array.isArray(list)) throw new Problem("This board did not return any listings.");
   return list.map((e) => asJob(e, key)).filter(Boolean);
 }
-async function cachedBoard(key, read, content) {
+async function cachedBoard(key, read, content, refresh) {
   if (read !== jsonAt) return boardJobs(key, read, content);
   const name = key + (content && !key.startsWith("lever:") ? ":full" : "");
   const existing = cache.get(name);
-  if (existing && existing.until > Date.now()) return existing.jobs;
+  // A manual refresh can bypass the normal cache. Coalesce bursts and
+  // simultaneous requests from different workspaces on the same host.
+  const ttl = refresh ? 60_000 : 15 * 60_000;
+  if (existing && Date.now() - existing.fetched < ttl) return existing.jobs;
   if (cache.size >= 30) cache.delete(cache.keys().next().value);
   const jobs = boardJobs(key, read, content).catch((e) => {
     cache.delete(name);
     throw e;
   });
-  cache.set(name, { jobs, until: Date.now() + 15 * 60 * 1000 });
+  cache.set(name, { jobs, fetched: Date.now() });
   return jobs;
 }
 export async function findJobs(query, read = jsonAt) {
   const q = queryOf(query);
   const offset = Number.isSafeInteger(query.offset) && query.offset > 0 ? query.offset : 0;
-  const results = await Promise.allSettled(q.sources.map((key) => cachedBoard(key, read, !!q.terms)));
+  const results = await Promise.allSettled(
+    q.sources.map((key) => cachedBoard(key, read, !!q.terms, query.refresh === true && offset === 0)),
+  );
   const failed = q.sources.filter((_, i) => results[i].status === "rejected");
   if (failed.length === results.length)
     throw new Problem("No selected board could be reached. Check the board names and try again.", 502);
-  const all = uniqueJobs(results.flatMap((r) => r.value || []));
-  const jobs = all
-    .filter((job) => filterJob(job, q))
-    .sort(
-      (a, b) =>
-        (Date.parse(b.updated) || Number(b.updated) || 0) -
-        (Date.parse(a.updated) || Number(a.updated) || 0),
-    );
+  const timestamp = (job) => new Date(job.posted || job.updated || 0).getTime() || 0;
+  const jobs = uniqueJobs(
+    results
+      .flatMap((r) => r.value || [])
+      .filter((job) => !(Date.parse(job.expires) <= Date.now()) && filterJob(job, q))
+      .sort((a, b) => timestamp(b) - timestamp(a) || a.id.localeCompare(b.id)),
+  );
   return {
     failed,
+    checkedAt: new Date().toISOString(),
     total: jobs.length,
     jobs: jobs
       .slice(offset, offset + 60)

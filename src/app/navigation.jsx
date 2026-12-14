@@ -271,7 +271,7 @@ const guide = [
     "jobs",
     "job-search",
     "Find your next role",
-    "Search live company boards by role and location. Use Filters to change the workplace or source. Examples let you try the flow first.",
+    "Use Filters to choose roles and locations. Tap a card for details, swipe left to pass or right to prepare a draft. Try it on Examples.",
   ],
   [
     "jobs",

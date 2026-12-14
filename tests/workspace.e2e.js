@@ -58,13 +58,11 @@ for (const viewport of [
     await button("Next role").click();
     await button("Use Marketing Intern").click();
     await button("Continue").click();
-    await page
-      .locator('input[type="file"]')
-      .setInputFiles({
-        name: "resume.txt",
-        mimeType: "text/plain",
-        buffer: Buffer.from("Alex Roy\nalex@example.test\nSkills\nWriting, research"),
-      });
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "resume.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Alex Roy\nalex@example.test\nSkills\nWriting, research"),
+    });
     await page.getByText("resume.txt", { exact: false }).waitFor();
     await button("Review profile").click();
     assert.equal(await field("Name").inputValue(), "Alex Roy");
@@ -105,3 +103,126 @@ for (const viewport of [
     assert.deepEqual(failures, []);
   });
 }
+
+test("real touch input can pass, undo, open and prepare a role without submitting", async (t) => {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  t.after(() => page.context().close());
+  page.setDefaultTimeout(6500);
+  const session = await page.context().newCDPSession(page);
+  const unexpected = [];
+  page.on("pageerror", (e) => unexpected.push(e.message));
+  for (const path of ["assist", "deliver", "jobs"])
+    await page.route("**/api/" + path, (route) => {
+      unexpected.push(path);
+      return route.abort();
+    });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const top = (title) => page.locator('.swipe-card[data-depth="0"]').filter({ hasText: title });
+  const active = async (title) => {
+    await top(title).waitFor();
+    await page.locator('.deck-stack[aria-busy="false"]').waitFor();
+  };
+  const swipe = async (dx, dy = 0, cancel = false) => {
+    const touch = async (type, x, y) =>
+      session.send("Input.dispatchTouchEvent", { type, touchPoints: x == null ? [] : [{ x, y, id: 1 }] });
+    await touch("touchStart", 195, 390);
+    for (let step = 1; step <= 10; step++)
+      await touch("touchMove", 195 + (dx * step) / 10, 390 + (dy * step) / 10);
+    await touch(cancel ? "touchCancel" : "touchEnd");
+  };
+  await page.goto(origin + "/app/#jobs/examples");
+  await button("Skip setup").tap();
+  await active("Software Engineer");
+  const actionBounds = await button("Apply").boundingBox();
+  const navBounds = await page.locator(".bottom-bar").boundingBox();
+  assert.ok(actionBounds.y + actionBounds.height < navBounds.y);
+  await swipe(-132, 0, true);
+  await swipe(5, 122);
+  await active("Software Engineer");
+  await swipe(-150, 1);
+  await active("Marketing Intern");
+  await page.reload();
+  await active("Marketing Intern");
+  await button("Undo pass").tap();
+  await active("Software Engineer");
+  await top("Software Engineer").tap();
+  await page.locator(".page-job").waitFor();
+  await page.getByText("Back to all jobs").tap();
+  await active("Software Engineer");
+  await swipe(150, 0);
+  await page.locator(".page-apply").waitFor();
+  assert.equal(await page.getByLabel("Stage for Software Engineer").first().inputValue(), "Preparing");
+  await page.getByText("Back to all jobs").tap();
+  await active("Marketing Intern");
+  await button("Save Marketing Intern for later").tap();
+  await active("Financial Analyst");
+  await page.reload();
+  await active("Financial Analyst");
+  await button("List").tap();
+  await page.locator(".job-grid").waitFor();
+  await button("Cards").tap();
+  await active("Financial Analyst");
+  // A user can deliberately send a role back to discovery for another look.
+  await page.goto(origin + "/app/#tracker");
+  const stage = page.getByLabel("Stage for Marketing Intern");
+  await stage.selectOption("Found");
+  await page.getByText("Moved to Found", { exact: true }).first().waitFor();
+  await page.goto(origin + "/app/#jobs/examples");
+  await active("Marketing Intern");
+  await button("Save Marketing Intern for later").tap();
+  await active("Financial Analyst");
+  await page.goto(origin + "/app/#tracker");
+  assert.equal(await stage.inputValue(), "Saved");
+  assert.equal(await page.locator(".track-row").count(), 2);
+  assert.deepEqual(unexpected, []);
+});
+
+test("desktop keyboard, filters, live refresh and empty deck recovery", async (t) => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: "reduce" });
+  t.after(() => page.context().close());
+  page.setDefaultTimeout(4900);
+  const requests = [];
+  const jobs = [
+    { id: "test-1", title: "Finance Analyst", company: "First Co", location: "Mumbai" },
+    { id: "test-2", title: "Tutor", company: "Academy", location: "Pune" },
+  ];
+  await page.route("**/api/jobs", (route) => {
+    const query = route.request().postDataJSON();
+    requests.push(query);
+    const hits = jobs.filter((job) => !query.role || job.title.includes(query.role));
+    return route.fulfill({ json: { jobs: hits, total: hits.length, failed: [] } });
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const top = (title) => page.locator('.swipe-card[data-depth="0"]').filter({ hasText: title }).waitFor();
+  await page.goto(origin + "/app/#jobs");
+  await button("Skip setup").click();
+  await top("Finance Analyst");
+  await page.keyboard.press("ArrowLeft");
+  await top("Tutor");
+  await page.keyboard.press("ArrowLeft");
+  await button("Show passed jobs").waitFor();
+  await button("Show passed jobs").click();
+  await top("Finance Analyst");
+  await button("Refresh openings").click();
+  await top("Finance Analyst");
+  assert.equal(requests.length, 2);
+  assert.equal(requests.at(-1).refresh, true);
+  await page.getByTitle("Search and filters").click();
+  await page.getByLabel("Role or keyword", { exact: true }).fill("Tutor");
+  await page.keyboard.press("ArrowLeft");
+  await button("Apply filters").click();
+  await top("Tutor");
+  assert.equal(requests.at(-1).role, "Tutor");
+  await page.locator("main").focus();
+  await page.keyboard.press("ArrowUp");
+  await page.locator(".page-job").waitFor();
+  await page.getByText("Back to all jobs").click();
+  await top("Tutor");
+  await page.keyboard.press("ArrowRight");
+  await page.locator(".page-apply").waitFor();
+  assert.equal(await page.getByLabel("Stage for Tutor").first().inputValue(), "Preparing");
+});
