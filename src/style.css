@@ -232,12 +232,6 @@ html.is-loading .hero__marquee-track {
 .hero__title-group-2 {
   white-space: nowrap;
 }
-.hero__title-group-2 {
-  flex: none;
-}
-.hero__title .hero__marquee-track {
-  animation-delay: 1.7s;
-}
 .hero__marquee {
   vertical-align: top;
 }
@@ -249,12 +243,6 @@ html.is-loading .hero__marquee-track {
 .hero__title .word {
   display: inline-block;
   white-space: nowrap;
-}
-.hero__texts {
-  width: fit-content;
-}
-.hero__text-3 {
-  min-width: 9.125rem;
 }
 .library__search {
   --control-height: 44px;
@@ -630,18 +618,10 @@ dialog::backdrop {
     gap: 1rem;
   }
   .hero__title {
-    flex-direction: row;
     font-size: min(7.9vw, 16svh);
   }
   .hero__texts {
-    gap: 0.4rem;
-    --step: 11rem;
-  }
-  .hero__text-1 {
-    max-width: 20rem;
-  }
-  .hero__text-2 {
-    max-width: 19rem;
+    row-gap: 0.4rem;
   }
   .library__frame {
     height: 100%;

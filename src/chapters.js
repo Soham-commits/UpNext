@@ -81,17 +81,15 @@ export function startIntro() {
 
 function introduce() {
   const timeline = gsap.timeline({ defaults: { ease: "power3.out" } });
-  // Keep the marquee intact as one letter in the running reveal.
   const splits = all(".hero__title > span").map((group) =>
     SplitText.create(group, {
       type: "words,chars",
       wordsClass: "word",
       charsClass: "letter",
       aria: "none",
-      ignore: ".hero__marquee",
     }),
   );
-  const letters = all(".hero__title .letter, .hero__title .hero__marquee");
+  const letters = all(".hero__title .letter");
   timeline.from(
     letters,
     {
