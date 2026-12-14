@@ -2,7 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preac
 import { Check, X } from "lucide-preact";
 import { api } from "./client.js";
 import { Workspace, Button, IconButton, Modal } from "./parts.jsx";
-import { samples, notice, applyNotice, makeTrack, moveTrack, sameJob } from "./domain.js";
+import { samples, notice, applyNotice, makeTrack, moveTrack, sameJob, jobTypes } from "./domain.js";
 import { Navigation, Command, Tour } from "./navigation.jsx";
 import { Home, Notifications, Tracker, Routines } from "./activity.jsx";
 import { Jobs, AddJob } from "./jobs.jsx";
@@ -123,7 +123,12 @@ export function WorkspaceApp({ initial, exit }) {
     [tour, setTour] = useState(null);
   const [msg, setMsg] = useState(),
     timer = useRef();
-  const [q, setQ] = useState(initial.data.prefs),
+  const [q, setQ] = useState(() => {
+    const type = new URLSearchParams(location.search).get("type");
+    return page === "jobs" && !arg && (type === "" || jobTypes.includes(type))
+      ? { ...initial.data.prefs, type }
+      : initial.data.prefs;
+  }),
     [feed, setFeed] = useState(null);
   const [credentials, connect] = useState({ email: "", password: "", key: "", model: "gpt-4.1-mini" });
   const [recent, remember] = useState(null);

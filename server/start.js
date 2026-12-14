@@ -17,15 +17,16 @@ const types = {
   ".glb": "model/gltf-binary",
   ".txt": "text/plain; charset=utf-8",
 };
+const contentPolicy = (allowWasm = false) => {
+  const wasm = allowWasm ? " 'wasm-unsafe-eval'" : "";
+  return `default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; script-src 'self'${wasm}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' blob:`;
+};
 const api = createApi();
 const server = createServer((req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader(
-    "Content-Security-Policy",
-    "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' blob:",
-  );
+  res.setHeader("Content-Security-Policy", contentPolicy());
   api.handle(req, res, () => {
     try {
       const url = new URL(req.url, "http://localhost");
@@ -42,6 +43,10 @@ const server = createServer((req, res) => {
       if (!file.startsWith(root) || !types[extname(file)]) throw Error();
       const stat = statSync(file);
       if (!stat.isFile()) throw Error();
+      // The landing page's 3D phone decoder uses WebAssembly.
+      if (file === resolve(root, "index.html")) {
+        res.setHeader("Content-Security-Policy", contentPolicy(true));
+      }
       res.setHeader("Content-Type", types[extname(file)]);
       res.setHeader("Content-Length", stat.size);
       res.setHeader(

@@ -54,6 +54,7 @@
       <div class="story">
         <div class="story__stage">
           <canvas class="story-scene" aria-hidden="true"></canvas>
+          <div class="story__fold" data-story="categories" aria-hidden="true"></div>
 
           <section class="hero is-on">
             <div class="container hero__container" data-tall>
@@ -101,38 +102,23 @@
                       </p>
                     </div>
                   </div>
-                  <a class="pill" href="/app/#jobs">Explore jobs</a>
+                  <form class="library__search" action="/app/#jobs">
+                    <label class="library__type">
+                      <span>Job type</span>
+                      <select name="type">
+                        <option value="">All types</option>
+                        <option>Internship</option>
+                        <option>Full-time</option>
+                        <option>Part-time</option>
+                        <option>Contract</option>
+                        <option>Temporary</option>
+                        <option>Volunteer</option>
+                      </select>
+                    </label>
+                    <button class="pill" type="submit" aria-label="Explore jobs">Explore jobs</button>
+                  </form>
                 </div>
               </div>
-            </div>
-          </section>
-          <section class="categories" id="workflow" aria-label="Job search steps">
-            <div class="container categories__body">
-              <div class="categories__cards">
-                <div class="categories__field" data-story="categories"></div>
-              </div>
-              <div class="categories__list">
-                <div class="categories__ruler ticks" aria-hidden="true"></div>
-                <div class="categories__rows">
-                  <span class="categories__arrow" aria-hidden="true">→</span>
-                  <ol class="categories__items">
-                    <li><button>Discover</button></li>
-                    <li><button>Compare</button></li>
-                    <li><button>Save</button></li>
-                    <li><button>Prepare</button></li>
-                    <li><button>Apply</button></li>
-                    <li><button>Reach out</button></li>
-                    <li><button>Follow up</button></li>
-                  </ol>
-                </div>
-              </div>
-            </div>
-          </section>
-          <section class="shortcut">
-            <div class="shortcut__ride">
-              <h2 class="shortcut__title">
-                Fill in your details once. Make every application (personal).
-              </h2>
             </div>
           </section>
           <section class="customization" id="how-it-works" aria-label="How it works">
@@ -200,19 +186,6 @@
               ><span class="customization__line--right">for every</span
               ><span class="customization__line--end">(role)</span>
             </h2>
-          </section>
-          <section class="distortion" id="preferences">
-            <h2 class="distortion__title">Search on<br />your terms</h2>
-            <div class="distortion__controls">
-              <div class="switch filters" aria-label="Job type examples">
-                <button>All</button><button>Internship</button><button>Full-time</button
-                ><button>Contract</button>
-              </div>
-              <div class="distortion__amount" aria-label="Example minimum match filter">
-                <span class="distortion__fill"></span><span class="distortion__label">Min. match</span
-                ><span class="distortion__value"></span>
-              </div>
-            </div>
           </section>
           <section class="agents" id="ai">
             <div class="agents__frame" data-tall>

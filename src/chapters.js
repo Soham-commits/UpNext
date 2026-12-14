@@ -5,16 +5,15 @@ import {
   agents,
   devices,
   formats,
-  distortion,
   composition,
   customization,
+  customizationAt,
+  formatsAt,
   panelRect,
   panelLayout,
-  shortcut,
   handset,
   formatMotion,
 } from "./vendor/timeline.js";
-import { distortionState } from "./vendor/effects.js";
 
 gsap.registerPlugin(SplitText);
 const clamp = gsap.utils.clamp(0, 1);
@@ -143,35 +142,6 @@ function introduce() {
   timeline.eventCallback("onComplete", () => splits.forEach((split) => split.revert()));
 }
 
-function buildCategoryList(jump) {
-  const rows = all(".categories__items li");
-  const drum = find(".categories__rows");
-  const arrow = find(".categories__arrow");
-  const viewport = find(".categories__list");
-
-  rows.forEach((row, i) => {
-    row.querySelector("button").onclick = () => jump(6.32 + i * 0.5 + 0.08);
-  });
-  return (state) => {
-    const active = Math.max(0, Math.min(rows.length - 1, Math.floor(state.pick)));
-    const offset = rows[active].offsetTop;
-    const half = (viewport.clientHeight - rows[active].offsetHeight) / 2;
-    const mobile = getComputedStyle(find(".categories")).getPropertyValue("--drum") === "1";
-    const duration = reduced ? 0 : 0.52;
-    const move = (target, props) =>
-      gsap.to(target, { ...props, ease: "power3.out", duration, overwrite: true });
-    move(drum, { y: mobile ? half - offset : 0 });
-    move(arrow, { y: offset });
-    rows.forEach((row, i) => {
-      row.querySelector("button").setAttribute("aria-pressed", String(i === active));
-      move(row, {
-        x: i === active ? arrow.offsetWidth : 0,
-        opacity: i === active ? 1 : Math.max(0.06, 0.63 - Math.abs(i - active) * 0.094),
-      });
-    });
-  };
-}
-
 function buildSteps(jump) {
   const list = find(".customization__list");
   const steps = all(".customization__step");
@@ -184,7 +154,7 @@ function buildSteps(jump) {
   steps[2].querySelector("button").append(swatches);
 
   steps.forEach(
-    (step, i) => (step.querySelector("button").onclick = () => jump(12.77 + i * 0.5 + 0.06)),
+    (step, i) => (step.querySelector("button").onclick = () => jump(customizationAt(i) + 0.06)),
   );
   return (value) => {
     const selected = Math.max(0, Math.min(steps.length - 1, Math.floor(value)));
@@ -259,14 +229,10 @@ function reveal(section, amount) {
 
 export function setupChapters(jump) {
   const sections = all(".story__stage > section");
-  const [hero, library, categories, interlude, steps, filters, assistant, phone, schedule] = sections;
+  const [hero, library, steps, assistant, phone, schedule] = sections;
   const libraryText = find(".library__text");
-  const ride = find(".shortcut__ride");
   const instructions = find(".customization__steps");
   const more = find(".customization__more");
-  const fit = find(".distortion__value");
-  const bar = find(".distortion__fill");
-  const roleTypes = find(".filters");
   const frequency = find(".frequency");
   const time = find(".times");
   const tasks = find(".tasks");
@@ -276,16 +242,11 @@ export function setupChapters(jump) {
     "Draft an email for each saved role while your devices are off. Review it later.",
     "Find new matches and draft an email for each one, even while your devices are off.",
   ];
-  const categoriesAt = buildCategoryList(jump);
   const stepsAt = buildSteps(jump);
   const chatAt = buildChat();
-  let lastPick, lastStep, lastActive, lastSchedule;
-  const jobs = [0.2, 0.71, 0.54, 0.3];
-  Array.from(roleTypes.children).forEach(
-    (choice, i) => (choice.onclick = () => jump(16.27 + 3 * jobs[i])),
-  );
+  let lastStep, lastActive, lastSchedule;
   Array.from(frequency.children).forEach(
-    (choice, i) => (choice.onclick = () => jump(27.76 + 2.2 * [0.29, 0.6, 0.96][i])),
+    (choice, i) => (choice.onclick = () => jump(formatsAt([0.29, 0.6, 0.96][i]))),
   );
   Array.from(time.children).forEach((choice, i) => (choice.onclick = () => select(time, i)));
   Array.from(tasks.children).forEach(
@@ -299,10 +260,8 @@ export function setupChapters(jump) {
   select(tasks, 0);
 
   return function render(state, force = false) {
-    const { heights: h, progress: opening, over, pick } = state;
-    const cut = shortcut(h);
+    const { heights: h, progress: opening } = state;
     const setup = customization(h);
-    const effect = distortion(h);
     const ai = agents(h);
     const device = devices(h);
     const format = formats(h);
@@ -312,14 +271,6 @@ export function setupChapters(jump) {
     const libraryOut = ramp(h, [4.32, 4.63]);
     reveal(library, libraryIn * (1 - libraryOut));
     libraryText.style.transform = "translateY(" + ((1 - libraryIn) * 50 - libraryOut * 55) + "px)";
-    reveal(categories, ramp(over, [0.75, 1]) * (1 - ramp(cut, [0, 0.25])));
-    if (force || lastPick !== Math.floor(pick)) categoriesAt(state);
-    lastPick = Math.floor(pick);
-    reveal(interlude, ramp(cut, [0.15, 0.39]) * (1 - ramp(cut, [0.64, 0.91])));
-    if (cut > 0 && cut < 1) {
-      const x = (0.5 - cut) * (ride.offsetWidth + innerWidth) * 1.12;
-      ride.style.transform = "translateX(" + x + "px)";
-    }
     const { comes, step } = setup;
     const explain = ramp(step, [4.5, 5.65]);
     const finish = ramp(step, [6.2, 6.95]);
@@ -332,14 +283,6 @@ export function setupChapters(jump) {
     if (force || lastStep !== stepKey) stepsAt(step);
     lastStep = stepKey;
 
-    reveal(filters, ramp(effect, [0.08, 0.2]) * (1 - ramp(effect, [0.87, 1])));
-    if (effect > 0 && effect < 1) {
-      const { amount, mode } = distortionState(effect);
-      const value = Math.round(65 + (34 * amount) / 260);
-      fit.textContent = value + "%";
-      bar.style.setProperty("--full", value / 100);
-      select(roleTypes, effect < 0.22 ? 0 : Math.round(mode));
-    }
     reveal(assistant, ai > 0 ? 1 - ramp(device, handset.clear) : 0);
     if (ai > 0 && device < 0.1) chatAt(ai);
     reveal(phone, ramp(device, handset.words) * (1 - ramp(format, [0, 0.1])));
