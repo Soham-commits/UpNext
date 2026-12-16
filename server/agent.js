@@ -1,0 +1,280 @@
+import { randomUUID, createHash } from "node:crypto";
+import { details, Problem } from "./sources.js";
+import { openPortal } from "./portal-browser.js";
+import { fieldPlan, identify } from "./form.js";
+import { portalTarget } from "../src/app/portal.js";
+
+const lifetime = 15 * 60_000;
+const stamp = (raw) => createHash("sha256").update(JSON.stringify(raw.fields)).digest("hex");
+const manualOnly = "Take control to change this field.";
+const expired = () => new Problem("This live form has closed. Open the application again.", 410);
+const checkForm = (message = "The portal changed. Review the form before continuing.") =>
+  new Problem(message, 409);
+
+export function createAgent(store, { readBoard, openBrowser = openPortal } = {}) {
+  const runs = new Map();
+  function drop(run) {
+    if (runs.get(run.token) !== run) return;
+    runs.delete(run.token);
+    run.review = null;
+    run.completed.clear();
+    if (run.browser) void run.browser.close();
+  }
+  function stop(owner, session) {
+    for (const run of runs.values())
+      if ((!owner || run.owner === owner) && (!session || run.session === session)) drop(run);
+  }
+  const cleaner = setInterval(() => {
+    for (const run of runs.values())
+      if (Date.now() - run.touched > lifetime || run.browser?.isClosed()) drop(run);
+  }, 15000);
+  cleaner.unref();
+  const active = (run) => runs.get(run.token) === run;
+  function trackFor(owner, jobId) {
+    const user = store.get(owner);
+    const track = user?.data.tracks.find((item) => item.job.id === jobId);
+    if (!track || track.stage !== "Preparing" || track.history.some((h) => h.stage === "Applied"))
+      throw checkForm("Open a role in Preparing to start a new application.");
+    return track;
+  }
+  function assertActive(run) {
+    if (!active(run)) throw expired();
+    if (run.browser?.isClosed()) {
+      drop(run);
+      throw expired();
+    }
+  }
+  async function boot(run, job, compact) {
+    try {
+      const current = await details(job.board, job.listingId, readBoard, {
+        fresh: true,
+        catalog: store.catalog,
+      });
+      assertActive(run);
+      const target = portalTarget(current);
+      if (
+        !target ||
+        current.id !== job.id ||
+        target !== portalTarget(job) ||
+        current.title !== job.title ||
+        current.company !== job.company
+      )
+        throw checkForm("This posting has changed. Review the current employer listing before applying.");
+      run.phase = "opening";
+      const browser = await openBrowser(target, { compact });
+      if (!active(run)) return await browser.close();
+      run.browser = browser;
+      await browser.navigate();
+      assertActive(run);
+      run.phase = "ready";
+      run.revision++;
+    } catch (error) {
+      if (!active(run)) return;
+      run.phase = "failed";
+      run.message =
+        error instanceof Problem ? error.message : "Couldn’t open a live form. Try the employer’s site.";
+      const browser = run.browser;
+      run.browser = null;
+      await browser?.close();
+    }
+  }
+  const state = (run) => ({
+    token: run.token,
+    phase: run.phase,
+    origin: run.origin,
+    revision: run.revision,
+    desktop: run.browser?.desktop,
+    message: run.message,
+  });
+  async function snapshot(run) {
+    assertActive(run);
+    if (["checking", "opening", "failed", "native"].includes(run.phase)) return state(run);
+    const raw = await run.browser.read();
+    assertActive(run);
+    if (raw.blocked) {
+      run.review = null;
+      return { ...state(run), blocked: raw.blocked };
+    }
+    const image = await run.browser.screenshot();
+    assertActive(run);
+    const user = store.get(run.owner);
+    const fields = fieldPlan(raw, user.data.profile, run.completed);
+    return {
+      ...state(run),
+      image,
+      fields,
+      canReview: raw.canReview,
+      unsupported: raw.unsupported,
+      ...(run.review ? { review: run.review.id } : {}),
+    };
+  }
+  async function answer(run, body) {
+    const raw = await run.browser.read();
+    assertActive(run);
+    if (raw.blocked) throw checkForm();
+    const field = raw.fields.find((f) => identify(f) === body.field);
+    const user = store.get(run.owner);
+    const item = fieldPlan(raw, user.data.profile, run.completed).find((f) => f.id === body.field);
+    if (!item || !field || run.phase === "submitted") throw checkForm();
+    if (body.action === "focus") return run.browser.focus(field);
+    if (body.confirm !== true)
+      throw new Problem("Approve the details before sharing them with the portal.");
+    let file,
+      value = body.value;
+    if (body.action === "fill") {
+      if (item.filled || !item.suggested || value !== item.suggested.value) throw checkForm();
+    } else if (body.action === "attach") {
+      if (field.type !== "file" || item.filled || !body.document || typeof body.document !== "string")
+        throw new Problem("Review the résumé field and select a file first.");
+      file = store.file(run.owner, body.document);
+      if (!file) throw new Problem("That résumé isn’t available to this profile.", 404);
+    } else {
+      if (run.phase !== "manual" || field.type === "file") throw new Problem(manualOnly);
+      if (field.current !== body.previous) throw checkForm();
+      if (["checkbox", "radio"].includes(field.type)) {
+        if (typeof value !== "boolean" || (field.type === "radio" && !value))
+          throw new Problem("Select an option.");
+      } else if (
+        typeof value !== "string" ||
+        value.length > field.limit ||
+        (field.type === "select-one" && !field.options.some((o) => o.value === value))
+      )
+        throw new Problem("Check this answer.");
+    }
+    await run.browser.write(field, value, file);
+    assertActive(run);
+    run.completed.set(body.field, file?.name ?? value);
+  }
+  async function act(run, body) {
+    if (body.revision !== run.revision) throw checkForm();
+    if (!run.browser || !["ready", "manual", "native", "submitted"].includes(run.phase))
+      throw checkForm("Wait for the employer’s application form.");
+    const action = body.action;
+    const review = run.review;
+    run.review = null;
+    if (action === "return" && run.phase === "native") {
+      await run.browser.handoff(false);
+      run.phase = run.attempted ? "submitted" : "manual";
+      run.touched = Date.now();
+      return;
+    }
+    if (run.phase === "native") throw new Problem("Return control from the browser first.");
+    if (action === "handoff") {
+      await run.browser.handoff(true);
+      run.phase = "native";
+      return;
+    }
+    if (action === "scroll" && [-1, 1].includes(body.direction)) return run.browser.scroll(body.direction);
+    if (run.attempted || store.attempted(run.owner, run.jobId))
+      throw checkForm(
+        "A submission was already attempted for this role. Check the portal before doing anything else.",
+      );
+    if (action === "take") run.phase = "manual";
+    else if (action === "release") run.phase = "ready";
+    else if (["focus", "fill", "attach", "edit"].includes(action)) await answer(run, body);
+    else if (action === "review" && run.phase === "manual") {
+      await run.browser.review();
+      const raw = await run.browser.read();
+      if (raw.blocked || !raw.canReview) throw checkForm();
+      run.review = { id: randomUUID(), hash: stamp(raw), expires: Date.now() + 90000 };
+    } else if (action === "submit" && run.phase === "manual") {
+      if (
+        !review ||
+        review.id !== body.review ||
+        body.confirm !== true ||
+        body.jobId !== run.jobId ||
+        Date.now() >= review.expires
+      )
+        throw checkForm("Review this application and confirm it yourself before submitting.");
+      const raw = await run.browser.read();
+      assertActive(run);
+      if (raw.blocked || !raw.canReview || stamp(raw) !== review.hash) throw checkForm();
+      trackFor(run.owner, run.jobId);
+      if (!store.claimApplication(run.owner, run.jobId))
+        throw checkForm("This application was already attempted.");
+      // Reserve before clicking. Never retry across network failures, browser
+      // closes or server restarts. Only the user may mark the tracker Applied.
+      run.attempted = true;
+      run.phase = "submitted";
+      await run.browser.submit();
+    } else throw new Problem("Choose an available form action.");
+  }
+  async function handle(owner, session, route, body) {
+    if (route === "start") {
+      if (typeof body.jobId !== "string") throw new Problem("Choose an application.");
+      const track = trackFor(owner, body.jobId);
+      const target = portalTarget(track.job);
+      if (!target) throw new Problem("This employer needs you to use its own website.");
+      if (store.attempted(owner, body.jobId))
+        throw checkForm(
+          "Submission was already attempted. Check the employer portal or your email before recording the result.",
+        );
+      for (const run of runs.values()) {
+        if (run.owner !== owner) continue;
+        if (run.session === session && run.jobId === body.jobId && run.phase !== "failed")
+          return state(run);
+        if (run.phase !== "failed" && !run.browser?.isClosed())
+          throw checkForm("Close your other live form first.");
+        drop(run);
+      }
+      if (runs.size >= 3) throw new Problem("Close an unused application window first.", 429);
+      const run = {
+        token: randomUUID(),
+        jobId: body.jobId,
+        owner,
+        session,
+        origin: new URL(target).hostname,
+        phase: "checking",
+        touched: Date.now(),
+        revision: 0,
+        completed: new Map(),
+      };
+      runs.set(run.token, run);
+      void boot(run, track.job, body.compact === true);
+      return state(run);
+    }
+    const run = runs.get(body.token);
+    if (!run || run.owner !== owner || run.session !== session) throw expired();
+    if (route === "stop") {
+      drop(run);
+      return null;
+    }
+    assertActive(run);
+    try {
+      trackFor(owner, run.jobId);
+    } catch (e) {
+      drop(run);
+      throw e;
+    }
+    if (Date.now() - run.touched > lifetime) {
+      drop(run);
+      throw expired();
+    }
+    if (run.busy) throw checkForm("One form action is still in progress.");
+    run.busy = true;
+    try {
+      if (route === "action") {
+        run.touched = Date.now();
+        await act(run, body);
+        run.revision++;
+      } else if (route !== "status") throw new Problem("Unknown form request.", 404);
+      return await snapshot(run);
+    } catch (e) {
+      if (e instanceof Problem) throw e;
+      throw new Problem(
+        "The page changed while UpNext was reading it. Check the form before continuing.",
+        409,
+      );
+    } finally {
+      run.busy = false;
+    }
+  }
+  return {
+    handle,
+    stop,
+    close() {
+      clearInterval(cleaner);
+      stop();
+    },
+  };
+}

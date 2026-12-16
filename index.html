@@ -31,7 +31,7 @@
           <a class="app-nav__link" href="#routines">Routines</a>
         </nav>
         <div class="app-nav__right">
-          <button class="app-nav__sign-in" data-preview>Preview</button>
+          <a class="app-nav__sign-in" href="/app/#jobs">Live jobs</a>
           <a class="pill" href="/app/">Get started</a>
           <button
             class="app-nav__menu-button"
@@ -46,7 +46,7 @@
       <nav id="navigation" hidden aria-label="Mobile navigation" data-lenis-prevent>
         <div class="menu-links"></div>
         <hr />
-        <button class="pill large secondary" data-preview>Preview</button>
+        <a class="pill large secondary" href="/app/#jobs" aria-label="Live jobs">Live jobs</a>
       </nav>
     </header>
     <div class="scroll-ruler" aria-hidden="true"><canvas></canvas></div>
@@ -70,7 +70,7 @@
                 <p>
                   Find jobs that fit, prepare applications, and track every follow-up.
                 </p>
-                <p>Wake up to a shortlist even when your laptop is off.</p>
+                <p>Run a search now or schedule a daily shortlist.</p>
                 <p class="hero__note">Free &amp; open source</p>
               </div>
             </div>
@@ -210,8 +210,8 @@
             <div class="devices__words">
               <h2 class="devices__title">On every<br />→ device</h2>
               <div class="devices__copy">
-                <p>Save a role on your phone. Finish the application on your laptop.</p>
-                <p>When a portal needs you to sign in, UpNext shows you where to pick up.</p>
+                <p>Swipe through roles on a small screen or use the arrow keys on a laptop.</p>
+                <p>Keep your draft open while you sign in and apply on the employer’s site.</p>
               </div>
             </div>
           </section>
@@ -232,7 +232,7 @@
                     </div>
                     <div class="export__row">
                       <div class="switch tasks" role="group" aria-label="Example routine action">
-                        <button>Find jobs</button><button>Draft emails</button><button>Both</button>
+                        <button>Find jobs</button><button>Save jobs</button><button>Draft letters</button>
                       </div>
                       <div class="switch times" role="group" aria-label="Example start time">
                         <button>8 AM</button><button>9 AM</button><button>6 PM</button>
@@ -242,8 +242,7 @@
                   </div>
                   <div class="export__copy">
                     <p class="export__text">
-                      Schedule a search, check each match and save a shortlist while your devices are
-                      off.
+                      Your local searches run while UpNext is running. An always-on server can run them overnight.
                     </p>
                     <p class="export__text">
                       Choose which steps run automatically and when UpNext should wait for your review.
@@ -270,7 +269,7 @@
                   >)?</span
                 >
               </h2>
-              <p class="start__text">Start with a job title. No signup required.</p>
+              <p class="start__text">Browse openings without signing up.</p>
             </div>
             <div class="start__actions">
               <a class="pill large" href="/app/">Get started</a
@@ -296,7 +295,7 @@
           </div>
           <div class="app-footer__column">
             <h3 class="app-footer__title">Explore</h3>
-            <button data-preview>Preview</button><a href="/app/">Get started</a
+            <a href="/app/#jobs">Live jobs</a><a href="/app/">Get started</a
             ><a href="#home">Back to top ↑</a>
           </div>
         </div>
@@ -313,19 +312,5 @@
         </div>
       </div>
     </footer>
-    <dialog id="preview" aria-labelledby="preview-title" data-lenis-prevent>
-      <div class="dialog-top">
-        <h2 id="preview-title">UpNext preview</h2>
-        <button class="close" aria-label="Close">×</button>
-      </div>
-      <picture>
-        <source media="(max-width: 720px) and (orientation: portrait)" />
-        <img alt="Example UpNext workspace" />
-      </picture>
-      <div class="switch tour">
-        <button>Matches</button><button>Job details</button><button>Draft</button
-        ><button>Tracker</button>
-      </div>
-    </dialog>
   </body>
 </html>

@@ -11,7 +11,6 @@
 .steps button,
 .skip,
 .access-link,
-.access-mobile,
 .continue,
 .review-search,
 .art-heading,
@@ -31,8 +30,7 @@
   font-weight: 530;
 }
 .skip,
-.access-link,
-.access-mobile {
+.access-link {
   gap: 8px;
   min-height: 44px;
 }
@@ -42,13 +40,9 @@
   border: 1px solid #dadadd;
   background: white;
 }
-.sign-actions svg.lucide,
-.access-mobile svg.lucide {
+.sign-actions svg.lucide {
   width: 16px;
   height: 16px;
-}
-.access-mobile {
-  display: none;
 }
 .skip:hover {
   border-color: var(--ink);
@@ -231,10 +225,57 @@
     0 14px 42px -9px #0006,
     0 2px 15px #0002;
 }
-.art-cover img {
+.role-poster {
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
   width: 100%;
-  height: 100%;
-  display: block;
+  aspect-ratio: 720/1019;
+  overflow: hidden;
+  background: #f3f1eb;
+  color: #101011;
+  border-radius: inherit;
+  text-align: left;
+}
+.poster-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3.8cqw 4cqw 0;
+  font-size: 5.8cqw;
+  letter-spacing: -0.07em;
+  font-weight: 790;
+}
+.poster-kicker svg.lucide {
+  height: 6cqw;
+  width: 6cqw;
+  stroke-width: 2.6;
+}
+.role-poster b {
+  padding: 4cqw 3cqw 6cqw;
+  line-height: 0.89;
+  letter-spacing: -0.058em;
+  font-size: 21.25cqw;
+  font-weight: 770;
+}
+.role-poster .card-photo {
+  min-height: 0;
+  border-radius: 0;
+}
+.role-poster.poster-1 b {
+  font-size: 19cqw;
+}
+.role-poster.poster-1,
+.role-poster.poster-3 {
+  background: #101011;
+  color: #f5f3ea;
+}
+.role-poster.poster-2,
+.role-poster.poster-4 {
+  background: #e9d5b6;
+}
+.role-poster.poster-8 {
+  color: #d51e0e;
 }
 .art-cover[data-slot="0"] {
   z-index: 5;
@@ -461,14 +502,12 @@
     padding-top: 20px;
     gap: 36px;
   }
-  .access-link {
-    display: none;
-  }
-  .access-mobile {
-    display: flex;
-    justify-content: center;
-    margin: 10px auto 0;
+  .sign-actions {
     font-size: 14px;
+    gap: 14px;
+  }
+  .access-link svg.lucide {
+    display: none;
   }
   .steps button {
     padding-bottom: 9px;
@@ -501,6 +540,12 @@
   }
 }
 @media (max-width: 375px) {
+  .sign-actions .skip {
+    padding-inline: 12px;
+  }
+  .sign-actions .skip svg {
+    display: none;
+  }
   .choices button {
     font-size: 13px;
     padding-inline: 7px;
@@ -560,5 +605,14 @@
   .step-0 .art-board {
     height: 18svh;
     min-height: 110px;
+  }
+}
+
+@media (max-width: 620px) {
+  .step-0.with-timing .art-board {
+    height: clamp(114px, calc(100svh - 710px), 190px);
+  }
+  .step-0.with-timing .step-inner {
+    gap: 13px;
   }
 }

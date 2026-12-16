@@ -7,6 +7,11 @@ export function targetKey(value) {
     if (green && /^\/[a-z0-9_-]+\/jobs\/\d+\/?$/i.test(u.pathname))
       return "greenhouse" + u.pathname.replace(/\/$/, "");
     if (
+      u.hostname === "jobs.ashbyhq.com" &&
+      /^\/[a-z0-9_-]+\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?:\/application)?\/?$/i.test(u.pathname)
+    )
+      return "ashby" + u.pathname.replace(/(?:\/application)?\/?$/, "").toLowerCase();
+    if (
       u.hostname === "jobs.lever.co" &&
       /^\/[a-z0-9_-]+\/[0-9a-f-]{20,50}(?:\/apply)?\/?$/i.test(u.pathname)
     )
@@ -16,23 +21,27 @@ export function targetKey(value) {
 }
 
 // These two functions execute only after an active-tab action. They are self-contained.
-export function readAnswers() {
+export function readAnswers({ expectedForm, allowed } = {}) {
   const root = document.querySelector("[data-upnext-application]");
-  if (!root) return null;
+  const formId = root?.dataset.upnextForm;
+  if (!formId || !location.hash.startsWith("#apply/") || (expectedForm && formId !== expectedForm))
+    return null;
   const fields = {};
   for (const node of root.querySelectorAll("[data-contact]")) {
     const key = node.dataset.contact;
+    if (allowed && !allowed.includes(key)) continue;
     if (["name", "email", "phone", "github", "linkedin", "website"].includes(key))
       fields[key] = node.textContent.trim().slice(0, 300);
   }
   return {
+    formId,
     role: root.dataset.role,
     company: root.dataset.company,
     url: root.dataset.upnextApplication,
     fields,
   };
 }
-export function contactForm(expected, values) {
+export function contactForm({ expected, values }) {
   if (location.origin + location.pathname !== expected)
     return { error: "The page changed. Open the helper again." };
   const labels = {

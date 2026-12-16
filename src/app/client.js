@@ -1,30 +1,114 @@
 import { parts, trim } from "./domain.js";
 
-let activeId = "";
-export function scope(id) {
-  activeId = id || "";
+const storageKey = "upnext.tab";
+function restore() {
+  try {
+    return JSON.parse(sessionStorage.getItem(storageKey)) || {};
+  } catch {
+    return {};
+  }
+}
+let current = restore();
+const headers = () => ({
+  "X-UpNext": "workspace",
+  "X-UpNext-Id": current.id || "",
+  "X-UpNext-Session": current.session || "",
+});
+export function scope(user) {
+  current = user ? { id: user.id, session: user.session } : {};
+  try {
+    if (user) sessionStorage.setItem(storageKey, JSON.stringify(current));
+    else sessionStorage.removeItem(storageKey);
+  } catch {
+    // Browsers that block tab storage can still browse and sign in until reload.
+  }
+}
+export const isActive = (user) => current.id === user.id && current.session === user.session;
+function checkSession(request, response) {
+  if (request !== current) throw new DOMException("Workspace closed", "AbortError");
+  if (request.id && (response.status === 401 || response.headers.get("X-UpNext-Locked"))) {
+    window.dispatchEvent(new Event("upnext:locked"));
+    throw new Error("Your session ended. Sign in again.");
+  }
+}
+// Jobs stream counts only. A disconnected stream never becomes a partial
+// recommendation list and a stale tab cannot paint another session's results.
+async function readSearch(response, report, request) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      checkSession(request, response);
+      buffer += decoder.decode(value, { stream: !done });
+      if (done) break;
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        if (!line) continue;
+        const event = JSON.parse(line);
+        if (event.progress) report(event.progress);
+        else if (event.result || event.error) return event;
+      }
+    }
+    if (buffer.trim()) return JSON.parse(buffer);
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+  } finally {
+    reader.releaseLock();
+  }
+  throw new Error("The board check was interrupted. Try the search again.");
 }
 export async function api(path, body, options = {}) {
+  const { onProgress, ...settings } = options;
   let response;
+  const request = current;
   try {
     response = await fetch("/api/" + path, {
       method: body === undefined ? "GET" : "POST",
-      headers: { "Content-Type": "application/json", "X-UpNext": "workspace", "X-UpNext-Id": activeId },
+      headers: {
+        "Content-Type": "application/json",
+        ...headers(),
+        ...(onProgress ? { Accept: "application/x-ndjson" } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
-      ...options,
+      ...settings,
     });
   } catch (e) {
     if (e.name === "AbortError") throw e;
     throw new Error("Couldn’t reach the UpNext server. Check your connection and try again.");
   }
-  if (!response.headers.get("content-type")?.includes("application/json"))
+  const type = response.headers.get("content-type") || "";
+  if (onProgress && type.includes("application/x-ndjson")) {
+    const event = await readSearch(response, onProgress, request);
+    if (event.status === 401) window.dispatchEvent(new Event("upnext:locked"));
+    if (!event.result)
+      throw Object.assign(new Error(event.error || "Search incomplete. Please try again."), {
+        status: event.status || 502,
+      });
+    return event.result;
+  }
+  if (!type.includes("application/json"))
     throw new Error("The UpNext server is unavailable. Open the app with its server running.");
   const data = await response.json();
+  checkSession(request, response);
   if (!response.ok)
     throw Object.assign(new Error(data.error || "Couldn’t save your changes."), {
       status: response.status,
     });
+  if (
+    request.id &&
+    ["logout", "protect", "code", "password", "session"].includes(path) &&
+    body !== undefined &&
+    typeof BroadcastChannel === "function"
+  ) {
+    const channel = new BroadcastChannel("upnext.session." + request.id);
+    channel.postMessage("check");
+    channel.close();
+  }
   return data;
 }
 export function download(blob, name) {
@@ -85,7 +169,18 @@ export async function githubData(value) {
   const user = new URL(urlFor("github", value)).pathname.split("/")[1];
   return api("github", { user });
 }
-export const docLink = (id) => "/api/documents/" + encodeURIComponent(id);
+export async function documentBlob(id) {
+  const request = current;
+  const r = await fetch("/api/documents/" + encodeURIComponent(id), {
+    headers: headers(),
+    cache: "no-store",
+  });
+  checkSession(request, r);
+  if (!r.ok) throw new Error("Couldn’t read this file. Check your documents and try again.");
+  const blob = await r.blob();
+  checkSession(request, r);
+  return blob;
+}
 export const localDateTime = (value) =>
   new Date(value).toLocaleString("en-GB", {
     month: "short",

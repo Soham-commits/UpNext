@@ -1,0 +1,232 @@
+import { createHash } from "node:crypto";
+import { normalized, trim } from "../src/app/domain.js";
+
+const contacts = new Map([
+  ["name", "name"],
+  ["full name", "name"],
+  ["your name", "name"],
+  ["first name", "first"],
+  ["given name", "first"],
+  ["last name", "last"],
+  ["family name", "last"],
+  ["surname", "last"],
+  ["email", "email"],
+  ["email address", "email"],
+  ["your email", "email"],
+  ["phone", "phone"],
+  ["phone number", "phone"],
+  ["mobile number", "phone"],
+  ["mobile phone", "phone"],
+  ["mobile", "phone"],
+  ["contact number", "phone"],
+  ["city", "city"],
+  ["current city", "city"],
+  ["location city", "city"],
+  ["current location", "city"],
+  ["current city district", "city"],
+  ["linkedin", "linkedin"],
+  ["linkedin url", "linkedin"],
+  ["linkedin profile", "linkedin"],
+  ["linkedin profile link", "linkedin"],
+  ["linkedin profile url", "linkedin"],
+  ["github", "github"],
+  ["github url", "github"],
+  ["github profile", "github"],
+  ["github profile url", "github"],
+  ["website", "website"],
+  ["portfolio", "website"],
+  ["portfolio url", "website"],
+  ["personal website", "website"],
+]);
+const resume =
+  /^(?:your )?(?:attach |upload )?(?:resume(?: (?:or )?cv)?|cv(?: (?:or )?resume)?|curriculum vitae)$/;
+const reserved =
+  /\b(?:password|passphrase|passcode|security code|verification code|private key|api key|one time|otp|captcha|social security|bank|passport|ssn|credit card|aadhaar|pan card)\b/i;
+const choice =
+  /\b(?:consent|agree|agreement|nda|non disclosure|acknowledg(?:e|ement|ment)|sign|affirm|initials|terms|permission|privacy|authorize|certify|declare|attest|signature|gender|ethnicity|race|veteran|disability|orientation|religion|citizenship|nationality|visa|sponsor(?:ship)?|authori[zs](?:ed|ation)|eligible|eligibility|legally|right to work|work permit|salary|compensation|remuneration|ctc|stipend|birth)\b/i;
+
+export function suggestion(field, profile) {
+  const label = normalized(field.label);
+  if (
+    !label ||
+    reserved.test(label) ||
+    choice.test(label) ||
+    !["text", "tel", "email", "url", "textarea"].includes(field.type)
+  )
+    return;
+  const key = contacts.get(label);
+  let value;
+  if (key) {
+    if (
+      (field.type === "email" && key !== "email") ||
+      (field.type === "tel" && key !== "phone") ||
+      (field.type === "url" && !["website", "github", "linkedin"].includes(key))
+    )
+      return;
+    const name = trim(profile.name).split(/\s+/);
+    if (key === "first" || key === "last") {
+      if (name.length !== 2) return;
+      value = name[key === "first" ? 0 : 1];
+    } else value = profile[key];
+    if (key === "github" && /^[a-z\d-]{1,39}$/i.test(value || "")) value = "https://github.com/" + value;
+    if (["github", "linkedin", "website"].includes(key) && value && !/^https?:\/\//i.test(value))
+      value = "https://" + value;
+  } else if (field.type === "text" || field.type === "textarea") {
+    const approved = profile.answers?.filter((a) => a && normalized(a.question) === label);
+    if (approved?.length === 1) value = approved[0].answer;
+  }
+  if (typeof value !== "string" || !trim(value) || value.length > (field.limit || 8000)) return;
+  return { source: key ? "Profile" : "Approved answer", value: trim(value) };
+}
+
+export const controls = "input, textarea, select";
+
+// This function runs in the page. Return plain labels and control metadata.
+// No arbitrary selectors, JavaScript or file paths come from the web client.
+export function inspectForm() {
+  const visible = (el) => {
+    if (!el || el.closest("[hidden],[inert],[aria-hidden=true]")) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 3 || r.height < 3 || r.right <= 0 || r.left >= innerWidth) return false;
+    return el.checkVisibility
+      ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+      : getComputedStyle(el).visibility === "visible";
+  };
+  const credential = Array.from(
+    document.querySelectorAll(
+      'input[type="password"], input[autocomplete="one-time-code"],input[autocomplete^="cc-"]',
+    ),
+  ).some(visible);
+  const challenge = Array.from(document.querySelectorAll("iframe")).some((el) => {
+    if (!visible(el) || !/challenge|captcha/i.test([el.title, el.src].join(" "))) return false;
+    const box = el.getBoundingClientRect();
+    return box.height > 180 && box.width > 180 && box.top < innerHeight && box.bottom > 0;
+  });
+  const body = (document.body?.innerText || "").slice(0, 3000);
+  if (
+    credential ||
+    challenge ||
+    /^(?:access denied|verify you are human|checking your browser|just a moment)/i.test(body.trim())
+  )
+    return { blocked: credential ? "sign-in" : "verification", fields: [] };
+  const fields = [];
+  const all = document.querySelectorAll("input, textarea, select");
+  let unsupported = 0;
+  for (let n = 0; n < all.length && fields.length < 80; n++) {
+    const el = all[n];
+    const type = el.type;
+    if (
+      el.matches(":disabled") ||
+      el.readOnly ||
+      el.closest("[hidden],[inert]") ||
+      ![
+        "file",
+        "text",
+        "email",
+        "tel",
+        "url",
+        "number",
+        "textarea",
+        "select-one",
+        "radio",
+        "checkbox",
+      ].includes(type)
+    )
+      continue;
+    const file = type === "file";
+    if (!file && !visible(el)) continue;
+    if (el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") === "list") {
+      unsupported++;
+      continue;
+    }
+    const by = (el.getAttribute("aria-labelledby") || "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.innerText)
+      .filter(Boolean)
+      .join(" ");
+    const raw = el.getAttribute("aria-label") || by || el.labels?.[0]?.innerText || "";
+    const fileKey = (el.id || el.name || "").replace(/^_systemfield_/, "");
+    let label = raw
+      .split("\n")
+      .map((s) => s.trim())
+      .find((s) => /[\p{L}\p{N}]/u.test(s));
+    if (file && /^(resume|cv)(?:-upload-input)?$/i.test(fileKey)) label = "Résumé";
+    if (file && !visible(el) && !visible(el.labels?.[0]) && !visible(el.parentElement)) continue;
+    if (
+      !label &&
+      /^(firstname|lastname|phone|email|linkedin|github|name|website|mobile|first_name|last_name)$/i.test(
+        el.name,
+      )
+    )
+      label = el.name.replace(/(first|last)name/i, "$1 name").replace(/_/g, " ");
+    if (type === "radio" || type === "checkbox") {
+      const section = el.closest("fieldset")?.querySelector("legend")?.innerText;
+      label = [section, raw].filter(Boolean).join(" · ");
+    }
+    label = (label || "").replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim().replace(/:$/, "");
+    if (!label || label.length > 300) {
+      unsupported++;
+      continue;
+    }
+    const hasChoice = type === "checkbox" || type === "radio";
+    const current = hasChoice ? el.checked : file ? el.files?.[0]?.name || "" : el.value;
+    const required = el.required || el.getAttribute("aria-required") === "true" || /[✱*]/.test(raw);
+    const options =
+      type === "select-one"
+        ? Array.from(el.options)
+            .filter((o) => !o.disabled && o.value)
+            .slice(0, 300)
+            .map((o) => ({ value: o.value, label: o.label.slice(0, 160) }))
+        : undefined;
+    fields.push({
+      n,
+      type,
+      label,
+      required,
+      current,
+      options,
+      limit: el.maxLength > 0 ? Math.min(8000, el.maxLength) : 8000,
+      identity: [el.id, el.name, el.autocomplete, hasChoice ? el.value : null],
+    });
+  }
+  const submit = [...document.querySelectorAll("button,input[type=submit]")].filter(
+    (el) =>
+      visible(el) &&
+      !el.matches(":disabled,[aria-disabled=true]") &&
+      /^submit (?:my |your )?application$/i.test((el.innerText || el.value || "").trim()),
+  );
+  return { fields, unsupported, canReview: submit.length === 1 };
+}
+
+export function identify(field) {
+  return createHash("sha256")
+    .update(JSON.stringify([field.identity, field.n, field.label, field.type]))
+    .digest("base64url")
+    .slice(0, 22);
+}
+export function fieldPlan(raw, profile, completed = new Map()) {
+  const fields = [];
+  const suggested = new Set();
+  for (const field of raw.fields) {
+    const label = normalized(field.label);
+    const file = field.type === "file";
+    if (reserved.test(label) || (file && !resume.test(label))) continue;
+    const id = identify(field);
+    const filled = field.current !== "" && field.current !== false;
+    const ready = !filled && !suggested.has(label) ? suggestion(field, profile) : null;
+    if (ready) suggested.add(label);
+    fields.push({
+      id,
+      label: field.label,
+      type: field.type,
+      required: field.required,
+      options: field.options,
+      limit: field.limit,
+      filled,
+      current: field.current,
+      suggested: ready || undefined,
+      confirmed: completed.has(id) && completed.get(id) === field.current,
+    });
+  }
+  return fields;
+}

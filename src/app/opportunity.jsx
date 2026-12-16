@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { listingReference, startApplication } from "./browse.js";
+import { listingReference, startApplication, timeSince, postingAgeNote } from "./browse.js";
 import {
   ArrowRight,
   ArrowLeft,
@@ -23,15 +23,19 @@ import {
   Empty,
   Copy,
   SectionTitle,
+  useDownload,
   useApp,
   useJobEdits,
   Upload,
 } from "./parts.jsx";
-import { api, docLink, localDateTime } from "./client.js";
+import { api, localDateTime } from "./client.js";
 import { Save, Cover } from "./jobs.jsx";
+import { LiveApplication } from "./agent.jsx";
+import { portalTarget } from "./portal.js";
 import { targetKey } from "../../form-helper/fields.js";
 import {
   applicationText,
+  uid,
   trim,
   webLink,
   fit,
@@ -218,16 +222,18 @@ export function Assist({ job, task, receive }) {
   );
 }
 function Match({ job }) {
-  const { data } = useApp();
-  const { yes, check } = fit(job, data.profile, data.prefs);
+  const { data, guest, q } = useApp();
+  const { yes, check } = fit(job, data.profile, q);
   const [ai, show] = useState("");
   return (
     <section class="panel stack">
       <div class="split">
         <h2>How it fits</h2>
-        <a class="text-link" href="#profile/preferences">
-          Edit preferences <ArrowUpRight />
-        </a>
+        {!guest && (
+          <a class="text-link" href="#profile/preferences">
+            Edit preferences <ArrowUpRight />
+          </a>
+        )}
       </div>
       {!yes.length && !check.length && (
         <p class="muted">Add your skills or search preferences to compare this job with your profile.</p>
@@ -251,6 +257,7 @@ function Match({ job }) {
 }
 export function DocumentSelect({ value, onValue }) {
   const { documents, mutate, saving } = useApp();
+  const getFile = useDownload();
   const [adding, show] = useState(false),
     [file, select] = useState(null),
     [err, error] = useState("");
@@ -277,7 +284,12 @@ export function DocumentSelect({ value, onValue }) {
           onValue={onValue}
         />
         {value && documents.some((d) => d.id === value) && (
-          <IconButton icon={Download} className="outline" label="Download résumé" href={docLink(value)} />
+          <IconButton
+            icon={Download}
+            className="outline"
+            label="Download résumé"
+            onClick={() => getFile(value)}
+          />
         )}
         <Button kind="outline" disabled={saving} onClick={() => show(!adding)}>
           {adding ? "Cancel" : "Add file"}
@@ -321,8 +333,8 @@ export function FormHelper() {
       </summary>
       <div class="stack compact">
         <p>
-          Optional for Chrome and Edge. Use it to transfer contact details to supported Greenhouse and Lever
-          forms.
+          Optional for Chrome and Edge. Use it to transfer contact details to supported Greenhouse, Lever
+          and Ashby forms.
         </p>
         <ol>
           <li>Download and unzip the helper. Keep the folder on your computer.</li>
@@ -336,8 +348,8 @@ export function FormHelper() {
           </li>
         </ol>
         <p class="hint">
-          Review the fields before filling. The helper skips existing answers and never submits. Shared
-          details expire after ten minutes.
+          Keep this draft open while you review the form. Leaving it or signing out cancels the transfer.
+          The helper skips existing answers and never submits.
         </p>
         <Button kind="outline" onClick={get} busy={busy} icon={Download}>
           Download helper
@@ -349,11 +361,13 @@ export function FormHelper() {
 }
 function Application({ job, item }) {
   const { data, documents, open, save, saving } = useApp();
+  // A transient reference to this mounted draft. Never expose account or session identifiers.
+  const [formId] = useState(uid);
   const fallback = applicationText(job, data.profile);
   const initial = { ...fallback, doc: documents[0]?.id || "", ...item?.draft };
   const [draft, set, changed] = useJobEdits("draft", job, initial);
   const [err, error] = useState("");
-  const link = webLink(job.url);
+  const link = webLink(job.applyUrl) || webLink(job.url);
   const bind = (k) => ({ value: draft[k], onValue: (v) => set({ ...draft, [k]: v }), disabled: saving });
   const { name, email, phone, linkedin, github, website, answers } = data.profile;
   const supported = targetKey(link);
@@ -418,11 +432,9 @@ function Application({ job, item }) {
             {item?.draft && !changed ? "Draft saved" : "Save draft"}
           </Button>
           <Copy value={draft.body} label="Copy letter" />
-          {!job.example && (
-            <Button icon={Mail} kind="outline" onClick={() => persist(true)} disabled={saving}>
-              Review email
-            </Button>
-          )}
+          <Button icon={Mail} kind="outline" onClick={() => persist(true)} disabled={saving}>
+            Review email
+          </Button>
           {changed && (
             <button type="button" class="text-link" disabled={saving} onClick={() => set(null)}>
               Discard changes
@@ -433,6 +445,7 @@ function Application({ job, item }) {
       <section class="panel stack">
         <div
           data-upnext-application={supported ? link : undefined}
+          data-upnext-form={supported ? formId : undefined}
           data-role={job.title}
           data-company={job.company}
         >
@@ -468,7 +481,22 @@ function Application({ job, item }) {
   );
 }
 export function JobDetail() {
-  const { arg, page, data, go, openJob, jobById, tracked, back, setStage, open, save, saving } = useApp();
+  const {
+    guest,
+    arg,
+    page,
+    data,
+    go,
+    openJob,
+    jobById,
+    tracked,
+    back,
+    setStage,
+    open,
+    save,
+    saving,
+    autoOpenForm,
+  } = useApp();
   const base = jobById(arg);
   const reference =
     base?.board && base.listingId
@@ -478,7 +506,7 @@ export function JobDetail() {
     [issue, fail] = useState(""),
     [expired, expire] = useState(false),
     [inspecting, read] = useState(!!reference);
-  const applying = page === "apply";
+  const applying = page === "apply" && !guest;
   useEffect(() => {
     let active = true;
     if (reference)
@@ -522,7 +550,10 @@ export function JobDetail() {
     );
   const job = full || base,
     item = tracked(job),
-    url = webLink(job.url);
+    url = webLink(job.url),
+    ageNote = postingAgeNote(job);
+  const eligible = item?.stage === "Preparing" && !item?.history.some((h) => h.stage === "Applied");
+  const canOpen = eligible && !expired && !!portalTarget(item.job);
   const letters = data.letters.filter((l) => l.jobId === job.id);
   const previous = back.split("/")[0] || "jobs";
   return (
@@ -538,34 +569,89 @@ export function JobDetail() {
           notifications: "notifications",
         }[previous] || "all jobs"}
       </button>
+      {applying && (
+        <>
+          <header class="application-head">
+            <div>
+              <span class="muted">
+                {job.company} · {job.source}
+              </span>
+              <h1>{job.title}</h1>
+            </div>
+            <div class="actions">
+              <button type="button" class="text-link" onClick={() => openJob(job)}>
+                Job details <ArrowUpRight />
+              </button>
+              {item && <Stage item={item} />}
+            </div>
+          </header>
+          {canOpen ? (
+            <LiveApplication key={job.id} item={item} job={job} autoOpen={autoOpenForm} />
+          ) : eligible && !expired && url ? (
+            <section class="panel agent-start" aria-label="Employer application">
+              <div role="status">
+                <h2>Continue on the employer’s site</h2>
+                <p class="hint">
+                  This portal doesn’t support a live form here. Prepare your answers below and review them
+                  on the original site.
+                </p>
+              </div>
+              <div class="agent-actions">
+                <Button external href={webLink(job.applyUrl) || url}>
+                  Open posting
+                </Button>
+              </div>
+            </section>
+          ) : null}
+          {issue && <p class="hint">{issue}</p>}
+        </>
+      )}
       <div class="columns detail-columns">
         <div class="primary stack">
-          <section class="panel stack job-info">
-            <div class="split">
-              <div class="company-line">
-                <Cover job={job} small />
-                <span>
-                  {job.company}
-                  <small>{job.example ? "Example role" : job.source}</small>
-                </span>
+          {!applying && (
+            <section class="panel stack job-info">
+              <div class="split">
+                <div class="company-line">
+                  <Cover job={job} small />
+                  <span>
+                    {job.company}
+                    <small>
+                      {job.publishedBy ? "Via " + job.publishedBy + " · " : ""}
+                      {job.source}
+                    </small>
+                  </span>
+                </div>
+                {item ? <Stage item={item} /> : !guest && <Save job={job} wide />}
               </div>
-              {item ? <Stage item={item} /> : <Save job={job} wide />}
-            </div>
-            <h1>{job.title}</h1>
-            <p class="muted">
-              {[job.location, job.mode, job.type, job.salary].filter(Boolean).join(" · ")}
-            </p>
-            {job.example && (
-              <p class="hint">Practice role. You can try the flow without contacting an employer.</p>
-            )}
-            {issue && <p class="hint">{issue}</p>}
-            <div class="actions">
-              {applying ? (
-                <Button kind="outline" onClick={() => openJob(job)}>
-                  Job details
-                </Button>
-              ) : (
-                !expired && (
+              <h1>{job.title}</h1>
+              <p class="muted">
+                {[
+                  job.location,
+                  job.mode && !job.location?.toLowerCase().includes(job.mode.toLowerCase()) ? job.mode : "",
+                  job.type,
+                  job.salary,
+                  timeSince(job),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              {(job.startText || job.eligibility || job.immediate || job.stipendText) && (
+                <div class="listing-timing">
+                  {job.startText && <p>{job.startText}</p>}
+                  {job.eligibility && <p>{job.eligibility}</p>}
+                  {job.immediate && <p>Immediate start required</p>}
+                  {job.stipendText && <p>{job.stipendText}</p>}
+                </div>
+              )}
+              {issue && <p class="hint">{issue}</p>}
+              {!issue && ageNote && (
+                <p class="match verify">
+                  <Info />
+                  {ageNote}
+                </p>
+              )}
+              <div class="actions">
+                {!expired && (
                   <Button
                     arrow
                     disabled={saving}
@@ -578,22 +664,26 @@ export function JobDetail() {
                       openJob(job, true);
                     }}
                   >
-                    {item?.draft ? "Continue application" : "Prepare application"}
+                    {item?.draft
+                      ? "Continue application"
+                      : portalTarget(job)
+                        ? "Apply with UpNext"
+                        : "Prepare application"}
                   </Button>
-                )
-              )}
-              {url && (
-                <Button kind="outline" external href={url}>
-                  Open posting
-                </Button>
-              )}
-              {!job.example && !expired && !applying && (
-                <Button kind="outline" icon={Mail} onClick={() => open({ kind: "compose", job })}>
-                  Email company
-                </Button>
-              )}
-            </div>
-          </section>
+                )}
+                {url && !expired && (
+                  <Button kind="outline" external href={webLink(job.applyUrl) || url}>
+                    {guest ? "Apply on employer site" : "Open posting"}
+                  </Button>
+                )}
+                {!guest && !expired && !applying && (
+                  <Button kind="outline" icon={Mail} onClick={() => open({ kind: "compose", job })}>
+                    Email company
+                  </Button>
+                )}
+              </div>
+            </section>
+          )}
           {applying ? (
             <Application job={job} item={item} />
           ) : (
@@ -636,17 +726,19 @@ export function JobDetail() {
         <aside class="rail">
           {applying && (
             <section class="panel stack">
-              <h3>{job.example ? "Practice application" : "Finish applying"}</h3>
+              <h3>{expired ? "Posting closed" : "Finish applying"}</h3>
               <p class="hint">
-                {job.example
-                  ? "Save a draft, then try changing the stage in your tracker."
-                  : url
-                    ? "Sign in on the employer’s site if asked. Review and submit there, then confirm here."
-                    : "Check with the employer and submit your application before confirming here."}
+                {expired
+                  ? "You can still review your draft and update your tracker."
+                  : canOpen
+                    ? "Only record a submission after the employer confirms it. Opening a separate link starts a blank form."
+                    : url
+                      ? "Sign in on the employer’s site if asked. Review and submit there, then confirm here."
+                      : "Check with the employer and submit your application before confirming here."}
               </p>
               {url && !expired && (
-                <Button external href={url}>
-                  Go to employer
+                <Button kind={canOpen ? "outline" : ""} external href={webLink(job.applyUrl) || url}>
+                  Apply on employer site
                 </Button>
               )}
               {item?.history.some((h) => h.stage === "Applied") ? (
@@ -657,13 +749,23 @@ export function JobDetail() {
               ) : (
                 !expired && (
                   <Button kind="outline" onClick={() => setStage(job, "Applied")}>
-                    {job.example ? "Practice marking applied" : "I’ve submitted it"}
+                    I’ve submitted it
                   </Button>
                 )
               )}
             </section>
           )}
-          <TrackNotes item={item} job={job} />
+          {guest ? (
+            <section class="panel stack">
+              <h3>Keep track of this role</h3>
+              <p class="hint">
+                Save the posting, prepare a tailored draft and follow up from your own profile.
+              </p>
+              <Save job={job} wide />
+            </section>
+          ) : (
+            <TrackNotes item={item} job={job} />
+          )}
         </aside>
       </div>
     </>

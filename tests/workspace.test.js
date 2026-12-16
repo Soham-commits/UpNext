@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { openStore } from "../server/store.js";
 import { createApi } from "../server/api.js";
 import { assist, deliver } from "../server/providers.js";
-import { blank } from "../src/app/domain.js";
+import { blank, makeTrack, initialPrefs } from "../src/app/domain.js";
 
 const document = { name: "My CV.txt", content: Buffer.from("My experience").toString("base64") };
 function fixture(t) {
@@ -97,16 +101,16 @@ test("uncertain delivery is held; a rejected credential allows a reviewed retry"
 test("example messages and missing documents are blocked before the provider is called", async (t) => {
   const { store, user, options } = fixture(t);
   const block = () => assert.fail("Should not open a connection");
-  let saved = store.save(
-    user.id,
-    { ...user.data, letters: [{ ...user.data.letters[0], example: true }] },
-    user.version,
-  );
-  await assert.rejects(
-    () => deliver(store, user.id, { ...options, version: saved.version }, block),
+  assert.throws(
+    () =>
+      store.save(
+        user.id,
+        { ...user.data, letters: [{ ...user.data.letters[0], example: true }] },
+        user.version,
+      ),
     /practice/,
   );
-  saved = store.save(user.id, user.data, saved.version);
+  const saved = store.get(user.id);
   store.removeFile(user.id, user.documents[0].id);
   await assert.rejects(
     () => deliver(store, user.id, { ...options, version: saved.version }, block),
@@ -132,10 +136,8 @@ test("the AI payload excludes profile contact fields and takes no external actio
   assert.equal(result.text, "Message to review");
 });
 
-test("API sessions deny cross-site edits and other workspaces’ documents", async (t) => {
-  const api = createApi({ directory: ":memory:", clock: false });
-  t.after(api.close);
-  async function request(
+function requestFor(api) {
+  return async function request(
     path,
     body,
     session = {},
@@ -151,6 +153,7 @@ test("API sessions deny cross-site edits and other workspaces’ documents", asy
         cookie: session.cookie,
         "x-upnext": "workspace",
         "x-upnext-id": session.id,
+        "x-upnext-session": session.content?.session,
         "content-type": "application/json",
         ...headers,
       },
@@ -165,11 +168,59 @@ test("API sessions deny cross-site edits and other workspaces’ documents", asy
     await api.handle(req, res, () => assert.fail("unexpected route"));
     const content = typeof payload === "string" ? JSON.parse(payload) : payload;
     return { status: res.statusCode, cookie: h["Set-Cookie"], id: content?.id, content };
-  }
+  };
+}
+
+test("API sessions deny cross-site edits and other workspaces’ documents", async (t) => {
+  const api = createApi({ directory: ":memory:", clock: false });
+  t.after(api.close);
+  const request = requestFor(api);
   assert.equal((await request("session")).content, null);
   assert.equal((await request("start", {}, {}, { origin: "https://example.com" })).status, 403);
-  const one = await request("start", { data: blank({ name: "1" }), document });
-  const two = await request("start", { data: blank({ name: "2" }) });
+  const password = "test-only-local-sign-in";
+  assert.equal((await request("start", { username: "ab", password })).status, 400);
+  assert.equal((await request("start", { username: "new", password: "short" })).status, 400);
+  const one = await request("start", { username: "First", password, data: blank({ name: "1" }), document });
+  const two = await request("start", { username: "second", password, data: blank({ name: "2" }) });
+  assert.equal(one.status, 200);
+  assert.equal(one.content.username, "first");
+  assert.equal(JSON.stringify(one.content).includes(password), false);
+  assert.equal((await request("start", { username: "FIRST", password })).status, 409);
+  assert.equal((await request("login", { username: "First", password: "incorrect password" })).status, 401);
+  const signed = await request("login", { username: "first", password });
+  assert.equal(signed.id, one.id);
+  assert.notEqual(signed.content.session, one.content.session);
+  const commonCookies = [one, two].map((r) => r.cookie.split(";")[0]).join("; ");
+  assert.equal((await request("session", undefined, { cookie: commonCookies })).content, null);
+  assert.equal(
+    (await request("session", undefined, { ...one, cookie: commonCookies })).content.data.profile.name,
+    "1",
+  );
+  assert.equal(
+    (await request("session", undefined, { ...two, cookie: commonCookies })).content.data.profile.name,
+    "2",
+  );
+  assert.equal((await request("session", undefined, one, { "x-upnext-id": two.id })).status, 409);
+  assert.equal(
+    (
+      await request(
+        "state",
+        { data: blank({ name: "wrong tab" }), version: 1 },
+        one,
+        { "x-upnext-id": two.id },
+        "PUT",
+      )
+    ).status,
+    409,
+  );
+  assert.equal((await request("session", undefined, one, { "x-upnext": "" })).status, 403);
+  assert.equal((await request("state", { data: blank(), version: 1 }, {}, {}, "PUT")).status, 401);
+  const recovery = await request("code", {}, one);
+  assert.equal((await request("session", undefined, signed)).content, null);
+  const restored = await request("login", { code: recovery.content.code });
+  assert.equal(restored.id, one.id);
+  assert.equal((await request("logout", {}, restored)).status, 200);
+  assert.equal((await request("session", undefined, restored)).content, null);
   assert.match(one.cookie, /HttpOnly/);
   assert.notEqual(one.id, two.id);
   const route = "documents/" + one.content.documents[0].id;
@@ -180,4 +231,202 @@ test("API sessions deny cross-site edits and other workspaces’ documents", asy
   assert.equal((await request("session", { confirm: true }, one, {}, "DELETE")).status, 200);
   assert.equal((await request("session", undefined, one)).content, null);
   assert.equal((await request("session", undefined, two)).content.data.profile.name, "2");
+});
+
+test("an older browser session never silently unlocks a profile, and notes on retired jobs export only to the owner", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "upnext-upgrade-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let store = openStore(dir);
+  const original = store.start(blank({ name: "Personal data" }), document);
+  const other = store.start(blank({ name: "Second user" }));
+  store.close();
+
+  const previous = initialPrefs.sources.slice(0, 9);
+  const past = blank({ name: "Personal data" }, { sources: previous });
+  delete past.prefs.start;
+  delete past.prefs.graduation;
+  const example = { id: "example-7", title: "Old example", example: true };
+  const actual = { id: "saved-20", title: "Added from a portal", company: "Saved by user" };
+  past.tracks = [{ ...makeTrack(example), notes: "Archived note" }, makeTrack(actual)];
+  past.passed = [example.id, "saved-19"];
+  past.letters = [
+    { id: "1", jobId: example.id, body: "Archive me" },
+    { id: "2", jobId: actual.id },
+  ];
+  past.notices = [{ to: "apply/" + example.id }, { to: "job/" + actual.id }];
+  past.searches = [{ name: "Preserve this", id: "q1", query: { ...past.prefs } }];
+  const db = new DatabaseSync(join(dir, "upnext.sqlite"));
+  db.prepare("UPDATE workspaces SET data=? WHERE id=?").run(JSON.stringify(past), original.user.id);
+  db.close();
+
+  const api = createApi({ directory: dir, clock: false });
+  const request = requestFor(api);
+  const legacy = { cookie: "upnext=" + original.key };
+  assert.deepEqual((await request("session", undefined, legacy)).content, { legacy: true });
+  assert.equal((await request("archive", undefined, legacy)).status, 401);
+  assert.equal(
+    (await request("documents/" + original.user.documents[0].id, undefined, legacy)).status,
+    401,
+  );
+  const registration = { username: "user-first", password: "long test password" };
+  assert.equal((await request("protect", registration, legacy)).status, 401);
+  const protectedUser = await request("protect", { ...registration, upgrade: true }, legacy);
+  assert.equal(protectedUser.status, 200);
+  assert.equal(protectedUser.id, original.user.id);
+  const user = { ...protectedUser, cookie: protectedUser.cookie[0].split(";")[0] };
+  assert.match(protectedUser.cookie[1], /^upnext=;.*Max-Age=0/);
+  assert.equal((await request("session", undefined, legacy)).content, null);
+  const saved = (await request("session", undefined, user)).content;
+  assert.equal(saved.data.profile.name, "Personal data");
+  assert.deepEqual(
+    saved.data.tracks.map((t) => t.job.id),
+    [actual.id],
+  );
+  assert.deepEqual(saved.data.passed, ["saved-19"]);
+  assert.deepEqual(saved.data.prefs.sources, initialPrefs.sources);
+  assert.deepEqual(saved.data.searches[0].query.sources, previous);
+  assert.doesNotMatch(JSON.stringify(saved), /Old example|example-7|Archive me/);
+  assert.equal((await request("archive", undefined, user)).content.tracks[0].notes, "Archived note");
+  assert.equal(
+    (await request("state", { data: past, version: saved.version }, user, {}, "PUT")).status,
+    400,
+  );
+  api.close();
+  store = openStore(dir);
+  assert.equal(store.archive(other.user.id), null);
+  const priorSelection = { ...saved.data, prefs: { ...saved.data.prefs, sources: previous } };
+  store.save(user.id, priorSelection, saved.version);
+  store.close();
+  const reopened = openStore(dir);
+  assert.deepEqual(reopened.get(user.id).data.prefs.sources, previous);
+  assert.equal(reopened.archive(user.id).letters.length, 1);
+  reopened.remove(user.id);
+  assert.equal(reopened.archive(user.id), null);
+  assert.equal(reopened.get(other.user.id).data.profile.name, "Second user");
+  reopened.close();
+});
+
+test("invalid preferences or malformed routines cannot overwrite a usable workspace", (t) => {
+  const store = openStore(":memory:");
+  t.after(store.close);
+  const { user } = store.start(blank());
+  for (const invalid of [
+    { prefs: { sources: "not-a-list" } },
+    { prefs: { sources: ["stripe", "unknown"] } },
+    { routines: [{ results: "invalid" }] },
+    { tracks: [null] },
+    { searches: [{ id: "id" }] },
+  ]) {
+    assert.throws(
+      () => store.save(user.id, { ...user.data, ...invalid }, user.version),
+      (err) => err.status === 400,
+    );
+  }
+  assert.equal(store.get(user.id).version, user.version);
+});
+
+test("only the owner can replace a passphrase, revoking the prior code and all other sessions", async (t) => {
+  const api = createApi({ directory: ":memory:", clock: false });
+  t.after(api.close);
+  const request = requestFor(api);
+  const password = "Original profile secret";
+  const replacement = "New local passphrase";
+  const owner = await request("start", { username: "owner", password });
+  const other = await request("start", { username: "other", password });
+  const { code } = (await request("code", {}, owner)).content;
+  const anotherTab = await request("login", { code });
+  assert.equal((await request("password", { code, password: replacement }, other)).status, 400);
+  assert.equal(
+    (await request("password", { currentPassword: "wrong passphrase", password: replacement }, owner))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await request("password", { currentPassword: password, password: "short" }, owner)).status,
+    400,
+  );
+  assert.equal((await request("session", undefined, owner)).content.hasCode, 1);
+  assert.equal((await request("password", { code, password: replacement }, anotherTab)).status, 200);
+  assert.equal((await request("session", undefined, owner)).content, null);
+  assert.equal((await request("session", undefined, anotherTab)).content.hasCode, 0);
+  assert.equal((await request("login", { code })).status, 401);
+  assert.equal((await request("login", { username: "owner", password })).status, 401);
+  const signed = await request("login", { username: "owner", password: replacement });
+  assert.equal(signed.id, owner.id);
+  assert.equal(
+    (
+      await request(
+        "password",
+        { currentPassword: replacement, password: "Newer local passphrase" },
+        signed,
+      )
+    ).status,
+    200,
+  );
+  assert.equal((await request("session", undefined, anotherTab)).content, null);
+  assert.equal((await request("session", undefined, other)).content.username, "other");
+});
+
+test("the jobs API applies the signed-in profile even if a client clears or replaces starting choices", async (t) => {
+  const listings = ["Finance Intern", "Finance Associate", "Marketing Intern"].map((title, i) => ({
+    title,
+    id: 9000 + i,
+    absolute_url: "https://job-boards.greenhouse.io/rubrik/jobs/" + (9000 + i),
+    location: { name: i === 1 ? "London" : "Pune, India" },
+  }));
+  const api = createApi({
+    directory: ":memory:",
+    clock: false,
+    readBoard: async (url) => {
+      assert.match(url, /\/boards\/rubrik\/jobs/);
+      return { jobs: listings };
+    },
+  });
+  t.after(api.close);
+  const request = requestFor(api);
+  const prefs = { role: "Finance", type: "Internship", location: "India", sources: ["rubrik"] };
+  const password = "local-only-test-sign-in";
+  const first = await request("start", { username: "profile-first", password, data: { prefs } });
+  const second = await request("start", {
+    username: "profile-second",
+    password,
+    data: { prefs: { ...prefs, role: "Marketing" } },
+  });
+  assert.equal(first.status, 200);
+  const choices = {
+    role: "",
+    location: "",
+    type: "",
+    startingFilters: { role: "Marketing" },
+    sources: ["rubrik", "stripe"],
+  };
+  const res = await request("jobs", choices, first);
+  assert.equal(res.status, 200);
+  assert.equal(res.content.boardCount, 1);
+  assert.deepEqual(
+    res.content.jobs.map((j) => j.title),
+    ["Finance Intern"],
+  );
+  assert.deepEqual(
+    (await request("jobs", choices, second)).content.jobs.map((j) => j.title),
+    ["Marketing Intern"],
+  );
+  assert.equal((await request("jobs", { ...choices, role: "Marketing" }, first)).content.total, 0);
+  assert.equal((await request("jobs", choices, first, { "x-upnext-id": second.id })).status, 401);
+  assert.equal((await request("jobs", { ...choices, startingFilters: prefs })).content.total, 1);
+  const job = res.content.jobs[0];
+  const save = (job) =>
+    request(
+      "state",
+      { data: { ...first.content.data, tracks: [makeTrack(job, "Preparing")] }, version: 1 },
+      first,
+      {},
+      "PUT",
+    );
+  assert.equal((await save({ ...job, title: "Fictional" })).status, 409);
+  assert.equal((await save({ ...job, url: "https://invented.test/" })).status, 409);
+  assert.equal((await save(job)).status, 200);
+  // This harness has no loopback remote address, simulating a hosted server.
+  assert.equal((await request("agent/start", { jobId: job.id }, first)).status, 403);
+  assert.equal((await request("session", undefined, second)).content.data.tracks.length, 0);
 });

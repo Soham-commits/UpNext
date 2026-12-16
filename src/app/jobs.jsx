@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "preact/hooks";
-import { Deck, DeckHeader, ViewSwitch, UndoPass, Artwork } from "./deck.jsx";
-import { browseJobs, assignArt } from "./browse.js";
+import { Deck, DeckHeader, ViewSwitch, UndoPass } from "./deck.jsx";
+import { Artwork } from "./artwork.jsx";
+import { browseJobs, assignArt, timeSince } from "./browse.js";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -12,7 +13,6 @@ import {
   BriefcaseBusiness,
   Link2,
   BookmarkPlus,
-  LoaderCircle,
   ChevronDown,
   X,
 } from "lucide-preact";
@@ -22,6 +22,7 @@ import {
   Modal,
   Field,
   SearchFields,
+  BoardProgress,
   AdvancedFilters,
   Sources,
   Empty,
@@ -31,17 +32,16 @@ import {
 } from "./parts.jsx";
 import { api } from "./client.js";
 import {
-  samples,
-  jobTypes,
-  arrangements,
-  initialPrefs,
+  maxBoards,
+  boardPattern,
+  monthName,
+  postingWindows,
   boards,
   makeTrack,
   applyNotice,
   notice,
   uid,
   initials,
-  filterJob,
   trim,
   webLink,
   sameJob,
@@ -120,12 +120,19 @@ export function JobList({ jobs, illustrated = false }) {
             <div class="job-name">
               <strong>{j.title}</strong>
               <small>
-                {[j.company, j.location, j.mode && !j.location?.includes(j.mode) ? j.mode : ""]
+                {[
+                  j.company,
+                  j.location,
+                  j.mode && !j.location?.includes(j.mode) ? j.mode : "",
+                  timeSince(j),
+                  j.requiredYear && j.requiredYear + " grads only",
+                  j.immediate && "Immediate start",
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </small>
             </div>
-            {j.source && <span class="source-name">{j.source}</span>}
+            {j.source && <span class="source-name">{monthName(j.startMonth) || j.source}</span>}
           </button>
           <Save job={j} />
         </div>
@@ -137,7 +144,7 @@ export function External({ query }) {
   return (
     <section class="panel portals">
       <h3>Search other sites</h3>
-      <p class="hint">Open a job board, then bring a link back with Add job.</p>
+      <p class="hint">These links open external searches. Only supported employer links can be imported.</p>
       {portals(query).map(([site, url]) => (
         <a key={site} href={url} target="_blank" rel="noopener noreferrer">
           {site}
@@ -147,84 +154,116 @@ export function External({ query }) {
     </section>
   );
 }
-function FilterPanel({ filters, set, apply, clear, examples, saveSearch }) {
-  const { data } = useApp();
+function FilterPanel({ filters, set, apply, clear, saveSearch }) {
+  const { data, guest, exit, go } = useApp();
   const [error, fail] = useState("");
+  const valid = () => {
+    if (!filters.sources.length || filters.sources.length > maxBoards) {
+      fail("Select between one and " + maxBoards + " boards.");
+      return false;
+    }
+    if (filters.sources.some((key) => !Object.hasOwn(boards, key) && !boardPattern.test(key))) {
+      fail("Check additional boards. Use a name like lever:paytm.");
+      return false;
+    }
+    return true;
+  };
+  const edit = (next) => {
+    fail("");
+    set(next);
+  };
   return (
     <form
-      class="stack"
+      class="filter-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!examples && (!filters.sources.length || filters.sources.length > 12))
-          return fail("Select between one and twelve boards.");
-        apply(filters);
+        if (valid()) apply(filters);
       }}
     >
-      <SearchFields value={filters} set={set} />
-      <details class="disclosure">
-        <summary>
-          Companies, keywords & pay <ChevronDown />
-        </summary>
-        <div class="stack">
-          <AdvancedFilters value={filters} set={set} />
+      <div class="filter-fields stack">
+        <div class="filter-scope">
+          <span>
+            <small>{guest ? "Starting search" : "Your preferences"}</small>
+            <strong>{searchLabel(data.prefs)}</strong>
+          </span>
+          <button
+            type="button"
+            class="text-link"
+            onClick={() => (guest ? exit(data.prefs) : go("profile/preferences"))}
+          >
+            Edit <ArrowUpRight />
+          </button>
         </div>
-      </details>
-      {!examples && (
+        <p class="hint">Filters narrow these choices. Edit them to search more broadly.</p>
+        <SearchFields value={filters} set={edit} within={data.prefs} />
+        <details class="disclosure">
+          <summary>
+            Companies, keywords & pay <ChevronDown />
+          </summary>
+          <div class="stack">
+            <AdvancedFilters value={filters} set={edit} />
+          </div>
+        </details>
         <details class="disclosure">
           <summary>
             Sources ({filters.sources.length}) <ChevronDown />
           </summary>
-          <Sources value={filters} set={set} />
+          <Sources value={filters} set={edit} allowed={data.prefs.sources} />
         </details>
-      )}
+        <button type="button" class="text-link" onClick={() => apply(data.prefs)}>
+          {guest ? "Reset to starting filters" : "Use my preferences"}
+        </button>
+        {data.searches.map((s) => (
+          <button type="button" key={s.id} class="text-link" onClick={() => apply(s.query)}>
+            {s.name}
+            <ArrowRight />
+          </button>
+        ))}
+        <details class="disclosure">
+          <summary>
+            Search other sites <ChevronDown />
+          </summary>
+          <External query={filters} />
+        </details>
+      </div>
       <ErrorText>{error}</ErrorText>
-      <div class="actions">
-        <Button kind="outline" onClick={clear}>
-          Clear all
-        </Button>
+      <div class="filter-footer">
+        <button
+          type="button"
+          class="text-link"
+          onClick={() => {
+            fail("");
+            clear();
+          }}
+        >
+          Reset
+        </button>
+        <IconButton
+          icon={BookmarkPlus}
+          label="Save search"
+          className="save-filter"
+          onClick={(event) => {
+            if (event.currentTarget.form.reportValidity() && valid()) saveSearch();
+          }}
+        />
         <Button type="submit" arrow>
           Apply filters
         </Button>
       </div>
-      {!examples && (
-        <>
-          <div class="split">
-            <button type="button" class="text-link" onClick={() => apply(data.prefs)}>
-              Use my preferences
-            </button>
-            <button type="button" class="text-link" onClick={saveSearch}>
-              <BookmarkPlus />
-              Save search
-            </button>
-          </div>
-          {data.searches.map((s) => (
-            <button type="button" key={s.id} class="text-link" onClick={() => apply(s.query)}>
-              {s.name}
-              <ArrowRight />
-            </button>
-          ))}
-          <details class="disclosure">
-            <summary>
-              Search other sites <ChevronDown />
-            </summary>
-            <External query={filters} />
-          </details>
-        </>
-      )}
     </form>
   );
 }
 export function Jobs() {
-  const { open, data, save, q, setQ, feed, setFeed, arg, startSearch, saving } = useApp();
-  const examples = arg === "examples";
+  const { guest, open, data, save, q, setQ, feed, setFeed, startSearch, saving } = useApp();
   const cards = data.jobView !== "list";
-  const [filters, set] = useState(examples ? initialPrefs : q),
-    [criteria, used] = useState(examples ? initialPrefs : q);
+  const [filters, set] = useState(q),
+    [criteria, used] = useState(q);
   const [show, modal] = useState(""),
     [name, edit] = useState(""),
     [error, fail] = useState(""),
     [loading, busy] = useState(false);
   const [limit, more] = useState(12);
+  const [progress, report] = useState(null);
   const [paging, pageBusy] = useState(false),
     [pageError, setPageError] = useState("");
   const controller = useRef(null);
@@ -239,18 +278,32 @@ export function Jobs() {
     fail("");
     setPageError("");
     pageBusy(false);
-    busy(!examples);
+    report(null);
+    busy(true);
     more(12);
     modal("");
-    if (examples) return;
     previousQuery.current = params;
+    if (!guest && location.search && JSON.stringify(params) !== JSON.stringify(q))
+      history.replaceState(null, "", location.pathname + location.hash);
     setQ(params);
-    if (!refresh) setFeed(null);
+    if (!refresh || !hasResults) setFeed(null);
     try {
-      const result = await api("jobs", { ...params, refresh }, { signal: c.signal });
+      const result = await api(
+        "jobs",
+        { ...params, refresh, startingFilters: guest ? data.prefs : undefined },
+        {
+          signal: c.signal,
+          onProgress: (p) => {
+            if (!c.signal.aborted) report(p);
+          },
+        },
+      );
       if (!c.signal.aborted) setFeed({ ...result, query: params, offset: result.jobs.length });
     } catch (e) {
-      if (e.name !== "AbortError") fail(e.message);
+      if (!c.signal.aborted && e.name !== "AbortError") {
+        setFeed(null);
+        fail(e.message);
+      }
     } finally {
       if (!c.signal.aborted) busy(false);
     }
@@ -265,7 +318,11 @@ export function Jobs() {
     pageBusy(true);
     setPageError("");
     try {
-      const result = await api("jobs", { ...criteria, offset: feed.offset }, { signal: c.signal });
+      const result = await api(
+        "jobs",
+        { ...criteria, offset: feed.offset, startingFilters: guest ? data.prefs : undefined },
+        { signal: c.signal },
+      );
       if (c.signal.aborted) return;
       const jobs = uniqueJobs([...list, ...result.jobs]);
       setFeed({ ...result, jobs, query: criteria, offset: feed.offset + result.jobs.length });
@@ -277,38 +334,52 @@ export function Jobs() {
     }
   }
   useEffect(() => {
-    if (!examples && !hasResults && q !== previousQuery.current) run(q, true);
-  }, [q, examples]);
+    if (!hasResults && q !== previousQuery.current) run(q);
+  }, [q]);
   useEffect(() => {
-    if (examples || !hasResults || !feed.checkedAt || loading || error) return;
+    if (!import.meta.hot || !guest) return;
+    const refresh = () => {
+      if (!document.querySelector("dialog[open],.deck-stack[data-drag]")) run(q, true);
+    };
+    import.meta.hot.on("upnext:boards-updated", refresh);
+    return () => import.meta.hot.off("upnext:boards-updated", refresh);
+  }, [guest, q]);
+  useEffect(() => {
+    if (!hasResults || !feed.checkedAt || loading || error) return;
     function check() {
       if (document.hidden || document.querySelector("dialog[open],.deck-stack[data-drag]") || saving)
         return;
       if (Date.now() - Date.parse(feed.checkedAt) >= 15 * 60000) run(q, true);
     }
     check();
+    const timer = setInterval(check, 60000);
     document.addEventListener("visibilitychange", check);
-    return () => document.removeEventListener("visibilitychange", check);
-  }, [feed?.checkedAt, examples]);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [feed?.checkedAt, saving, loading, error, q]);
   useEffect(() => () => controller.current?.abort(), []);
   function submit(e) {
     e.preventDefault();
     if (webLink(filters.role)) open({ kind: "add", url: filters.role });
     else run(filters, true);
   }
-  const list = useMemo(
-    () => (examples ? samples.filter((j) => filterJob(j, criteria)) : hasResults ? feed.jobs : []),
-    [examples, criteria, hasResults, feed],
-  );
+  const list = hasResults ? feed.jobs : [];
   const {
     available: visible,
     cards: deck,
     lastPass,
   } = useMemo(() => browseJobs(list, data), [list, data.passed, data.tracks]);
   const art = useMemo(() => assignArt(list), [list]);
-  const count = examples ? list.length : feed?.total || 0;
+  const count = hasResults ? feed.total : 0;
   const remaining = Math.max(0, count - list.length);
-  const hasNext = !examples && feed?.offset < count;
+  const dated = (jobs) => jobs.filter((job) => job.startMonth === criteria.start).length;
+  const matchingStarts =
+    criteria.start && hasResults && feed.matchingStarts != null
+      ? Math.max(0, feed.matchingStarts - dated(list) + dated(deck))
+      : null;
+  const hasNext = hasResults && feed.offset < count && feed.offset > 0;
   useEffect(() => {
     if (
       (cards ? deck.length <= 3 : !visible.length) &&
@@ -320,15 +391,28 @@ export function Jobs() {
     )
       showMore();
   }, [cards, deck.length, visible.length, hasNext, paging, loading, feed?.offset]);
-  const extra = ["mode", "type", "company", "terms", "minPay"].filter((k) => filters[k]).length;
+  const extra = [
+    "mode",
+    "type",
+    "company",
+    "terms",
+    "minPay",
+    "start",
+    "graduation",
+    "postedWithin",
+  ].filter((k) => filters[k]).length;
   async function saveSearch(e) {
     e.preventDefault();
     if (!trim(name)) return;
     const record = { id: uid(), query: filters, name: trim(name) };
+    if (guest) {
+      setQ(filters);
+      modal("");
+    }
     if (await save((d) => ({ ...d, searches: [record, ...d.searches] }), "Search saved")) modal("");
   }
   function saveDialog() {
-    edit(searchLabel(filters));
+    edit(searchLabel(filters).slice(0, 160));
     modal("save");
   }
   function filterDialog() {
@@ -339,23 +423,31 @@ export function Jobs() {
     const relevant = new Set(list.map((j) => j.id));
     save((d) => ({ ...d, passed: d.passed.filter((id) => !relevant.has(id)) }));
   }
-  const problems = !examples && !!feed?.failed?.length && (
-    <p class="hint">Some boards didn’t respond. Missing results from {feed.failed.join(", ")}.</p>
+  const names = (sources) => sources.map((key) => boards[key] || key).join(", ");
+  const problems = hasResults && (
+    <>
+      {!!feed.failed?.length && (
+        <p class="hint">These boards didn’t respond. Results exclude {names(feed.failed)}.</p>
+      )}
+      {!!feed.partial?.length && (
+        <p class="hint">
+          Only posting summaries were available for some roles at {names(feed.partial)}. Details may be
+          missing.
+        </p>
+      )}
+    </>
   );
   const placeholder =
-    loading || (!examples && !hasResults && !error) ? (
-      <div class="loading" role="status">
-        <LoaderCircle class="spin" />
-        Checking company boards…
-      </div>
+    loading || (!hasResults && !error) ? (
+      <BoardProgress progress={progress} />
     ) : error ? (
       <Empty
         title="Search unavailable"
         action={
           <div class="actions">
             <Button onClick={() => run(filters, true)}>Retry search</Button>
-            <Button kind="outline" href="#jobs/examples">
-              See examples
+            <Button kind="outline" onClick={filterDialog}>
+              Edit search
             </Button>
           </div>
         }
@@ -367,15 +459,16 @@ export function Jobs() {
         title="No matching roles"
         action={
           <div class="actions">
-            <Button kind="outline" onClick={() => run({ ...initialPrefs })}>
+            <Button kind="outline" onClick={() => run(data.prefs)}>
               Clear filters
             </Button>
             <Button onClick={filterDialog}>Edit search</Button>
           </div>
         }
       >
-        Try a broader title or location. Jobs without a listed workplace, type or salary are hidden when you
-        filter by it.
+        {data.prefs.role ? "Searching within " + data.prefs.role + ". " : ""}
+        Try removing a filter or editing your {guest ? "starting search" : "preferences"}. Jobs without the
+        required details stay hidden.
       </Empty>
     ) : null;
   return (
@@ -383,7 +476,6 @@ export function Jobs() {
       {cards ? (
         <div class="job-browser">
           <DeckHeader
-            examples={examples}
             criteria={criteria}
             count={deck.length + remaining}
             loading={loading}
@@ -392,6 +484,7 @@ export function Jobs() {
             saveSearch={saveDialog}
             lastPass={lastPass}
             checkedAt={feed?.checkedAt}
+            matchingStarts={matchingStarts}
           />
           {problems}
           {placeholder || (
@@ -402,7 +495,7 @@ export function Jobs() {
               paging={paging}
               loadMore={showMore}
               filters={filterDialog}
-              examples={examples}
+
               restart={lastPass ? restart : null}
             />
           )}
@@ -447,14 +540,14 @@ export function Jobs() {
                 </Button>
               </form>
               <div class="job-tabs split">
-                <nav class="segment" aria-label="Search view">
-                  <a href="#jobs" aria-current={!examples ? "page" : undefined}>
-                    Live jobs
-                  </a>
-                  <a href="#jobs/examples" aria-current={examples ? "page" : undefined}>
-                    Examples
-                  </a>
-                </nav>
+                <button
+                  type="button"
+                  class="text-link"
+                  onClick={() => run(criteria, true)}
+                  disabled={loading}
+                >
+                  {loading ? "Checking openings…" : "Refresh openings"}
+                </button>
                 {lastPass ? (
                   <UndoPass id={lastPass} />
                 ) : (
@@ -468,18 +561,11 @@ export function Jobs() {
                   )
                 )}
               </div>
-              {examples && (
-                <p class="hint">
-                  Practice with these fictional roles. No applications or emails will be sent.
-                </p>
-              )}
               {problems}
               {placeholder ||
                 (visible.length || hasNext ? (
                   <>
-                    {visible.length > 0 && (
-                      <JobList jobs={visible.slice(0, limit)} illustrated={examples} />
-                    )}
+                    {visible.length > 0 && <JobList jobs={visible.slice(0, limit)} />}
                     <ErrorText>{pageError}</ErrorText>
                     {(limit < visible.length || hasNext) && (
                       <Button className="centered" kind="outline" busy={paging} onClick={showMore}>
@@ -516,6 +602,8 @@ export function Jobs() {
                     ["Location", criteria.location || "Anywhere"],
                     ["Workplace", criteria.mode || "Any"],
                     ["Type", criteria.type || "All types"],
+                    ...(criteria.postedWithin ? [["Posted", postingWindows[criteria.postedWithin]]] : []),
+                    ...(criteria.start ? [["Preferred start", monthName(criteria.start)]] : []),
                   ].map(([k, v]) => (
                     <div key={k}>
                       <dt>{k}</dt>
@@ -523,12 +611,16 @@ export function Jobs() {
                     </div>
                   ))}
                 </dl>
-                {!examples && <p class="hint">{criteria.sources.map((s) => boards[s] || s).join(", ")}</p>}
+                <details class="disclosure">
+                  <summary>
+                    {feed?.boardCount || criteria.sources.length} company boards <ChevronDown />
+                  </summary>
+                  <p class="hint">{names(criteria.sources)}</p>
+                </details>
                 <button
                   class="text-link"
                   onClick={() => {
-                    if (examples) startSearch(data.prefs);
-                    else run(data.prefs);
+                    run(data.prefs);
                   }}
                 >
                   Use my preferences <ArrowRight />
@@ -560,14 +652,13 @@ export function Jobs() {
         </>
       )}
       {show === "filter" && (
-        <Modal title="Search filters" close={() => modal("")}>
+        <Modal className="search-dialog" title="Search filters" close={() => modal("")}>
           <FilterPanel
             filters={filters}
             set={set}
             apply={(filters) => run(filters, true)}
             saveSearch={saveDialog}
-            clear={() => set({ ...initialPrefs })}
-            examples={examples}
+            clear={() => set({ ...data.prefs })}
           />
         </Modal>
       )}
@@ -590,129 +681,81 @@ export function Jobs() {
 
 export function AddJob() {
   const { close, openJob, saving, save, data, dialog } = useApp();
-  const [job, set] = useState({
-    title: "",
-    company: "",
-    url: dialog?.url || "",
-    location: "",
-    type: "",
-    mode: "",
-    description: "",
-  });
+  const [url, edit] = useState(dialog?.url || "");
+  const [job, show] = useState(null);
   const [loading, busy] = useState(false),
-    [err, error] = useState(""),
-    [message, info] = useState("");
-  const bind = (key) => ({
-    value: job[key],
-    onValue: (v) => {
-      set({ ...job, [key]: v });
-      error("");
-    },
-  });
-  async function inspect() {
-    if (!webLink(job.url)) return error("Enter a full link starting with https:// or http://.");
-    busy(true);
-    error("");
-    info("");
-    try {
-      const found = await api("inspect", { url: job.url });
-      if (found) {
-        set({ ...job, ...found });
-        info("Review the imported role before saving.");
-      } else info("This website needs a manual entry. Add the title and company below.");
-    } catch (e) {
-      info(e.message + " You can still add details by hand.");
-    } finally {
-      busy(false);
-    }
-  }
-  async function add(e) {
+    [err, error] = useState("");
+  const duplicate = job && data.tracks.find((t) => sameJob(t.job, job));
+  async function submit(e) {
     e.preventDefault();
+    if (loading || saving) return;
     error("");
-    const entry = {
-      ...job,
-      id: job.id || uid(),
-      title: trim(job.title),
-      company: trim(job.company),
-      url: webLink(job.url),
-      source: job.source || "Added by you",
-    };
-    if (!entry.title || !entry.company) return error("Add the job title and company first.");
-    if (trim(job.url) && !entry.url) return error("Use a full website address or leave the link empty.");
-    const duplicate = data.tracks.find(
-      (t) =>
-        sameJob(t.job, entry) ||
-        (!entry.url &&
-          !t.job.url &&
-          !t.job.example &&
-          t.job.title.toLowerCase() === entry.title.toLowerCase() &&
-          t.job.company.toLowerCase() === entry.company.toLowerCase()),
-    );
-    if (duplicate) return openJob(duplicate.job);
+    if (!job) {
+      if (!webLink(url).startsWith("https://")) return error("Enter a job link starting with https://.");
+      busy(true);
+      try {
+        const result = await api("inspect", { url });
+        if (result) show(result);
+        else error("We can’t verify this link. Paste a supported employer posting.");
+      } catch (e) {
+        error(e.message);
+      } finally {
+        busy(false);
+      }
+      return;
+    }
     if (
-      await save(
+      !duplicate &&
+      !(await save(
         (d) =>
           applyNotice(
-            { ...d, tracks: [makeTrack(entry), ...d.tracks] },
-            notice("Job added", entry.title + " · " + entry.company, "job/" + entry.id),
+            { ...d, tracks: [makeTrack(job), ...d.tracks] },
+            notice("Job added", job.title + " · " + job.company, "job/" + job.id),
           ),
         "Saved to your tracker",
-      )
+      ))
     )
-      openJob(entry);
+      return;
+    openJob(duplicate?.job || job);
   }
   return (
-    <Modal title="Add a job" close={close} locked={loading || saving} className="wide">
-      <form class="stack" onSubmit={add}>
-        <div class="inline-form">
-          <Field
-            label="Job link"
-            info="Optional"
-            icon={Link2}
-            placeholder="https://"
-            maxLength={1600}
-            data-focus
-            value={job.url}
-            onValue={(url) => {
-              set({
-                ...job,
-                url,
-                id: undefined,
-                source: undefined,
-                board: undefined,
-                listingId: undefined,
-              });
-              info("");
-              error("");
-            }}
-          />
-          <Button kind="outline" onClick={inspect} disabled={!trim(job.url)} busy={loading}>
-            Read link
-          </Button>
-        </div>
-        <p class="hint">
-          {message || "Import from a Greenhouse or Lever posting, or enter any role below."}
-        </p>
-        <div class="pair">
-          <Field required label="Job title" maxLength={200} {...bind("title")} />
-          <Field required label="Company" maxLength={160} {...bind("company")} />
-        </div>
-        <Field label="Location" maxLength={150} {...bind("location")} />
-        <div class="pair">
-          <Field label="Workplace" options={[["", "Unspecified"], ...arrangements]} {...bind("mode")} />
-          <Field label="Job type" options={[["", "Unspecified"], ...jobTypes]} {...bind("type")} />
-        </div>
+    <Modal title="Add a job" close={close} locked={loading || saving}>
+      <form class="stack" onSubmit={submit}>
         <Field
-          label="Job description"
-          as="textarea"
-          rows={4}
-          placeholder="Paste the requirements here"
-          maxLength={22000}
-          {...bind("description")}
+          label="Job link"
+          icon={Link2}
+          placeholder="https://"
+          maxLength={1600}
+          data-focus
+          required
+          disabled={loading || saving}
+          value={url}
+          onValue={(value) => {
+            edit(value);
+            show(null);
+            error("");
+          }}
         />
+        {job ? (
+          <section class="stack compact" aria-live="polite">
+            <small>
+              {job.source} · {job.company}
+            </small>
+            <h3>{job.title}</h3>
+            <p class="hint">{[job.location, job.type, timeSince(job)].filter(Boolean).join(" · ")}</p>
+            <a class="text-link" target="_blank" rel="noreferrer" href={job.url}>
+              Check original posting <ArrowUpRight />
+            </a>
+          </section>
+        ) : (
+          <p class="hint">
+            Use a public Greenhouse, Lever, Ashby, Workable, SmartRecruiters or Recruitee link. We’ll check
+            the posting with the employer.
+          </p>
+        )}
         <ErrorText>{err}</ErrorText>
-        <Button type="submit" disabled={loading} busy={saving} arrow>
-          Save to tracker
+        <Button type="submit" disabled={!trim(url)} busy={loading || saving} arrow>
+          {duplicate ? "Open in tracker" : job ? "Save to tracker" : "Read link"}
         </Button>
       </form>
     </Modal>

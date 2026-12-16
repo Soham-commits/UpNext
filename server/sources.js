@@ -1,5 +1,18 @@
 import { decode } from "he";
-import { boards, filterJob, uniqueJobs, webLink, trim } from "../src/app/domain.js";
+import { smartEntry, smartPages, workableEntry, recruiteeEntry } from "./feeds.js";
+import {
+  boards,
+  providers,
+  boardPattern,
+  maxBoards,
+  payPeriods,
+  filterJob,
+  uniqueJobs,
+  validWindow,
+  validMonth,
+  webLink,
+  trim,
+} from "../src/app/domain.js";
 
 export class Problem extends Error {
   constructor(message, status = 400) {
@@ -7,7 +20,8 @@ export class Problem extends Error {
     this.status = status;
   }
 }
-const cache = new Map();
+const caches = new WeakMap();
+const indexes = new WeakMap();
 const strings = (s, len = 240) => trim(s).slice(0, len);
 export function textOnly(html) {
   return decode(
@@ -32,10 +46,10 @@ export async function jsonAt(url, options = {}, max = 10_000_000) {
   });
   if (!response.ok)
     throw new Problem(
-      response.status === 404
+      [404, 410].includes(response.status)
         ? "This listing or profile is no longer public."
         : "The provider couldn’t complete this request. Try again later.",
-      response.status === 404 ? 404 : 502,
+      [404, 410].includes(response.status) ? 404 : 502,
     );
   const chunks = [];
   let size = 0;
@@ -50,46 +64,75 @@ export function boardId(value) {
   const raw = trim(value).toLowerCase();
   const short = raw.replace(/^greenhouse:/, "");
   const key = Object.hasOwn(boards, short) ? short : raw;
-  if (!Object.hasOwn(boards, key) && !/^(greenhouse|lever):[a-z0-9][a-z0-9_-]{0,46}$/.test(key))
-    throw new Problem("Enter a board like greenhouse:stripe or lever:company.");
+  if (!Object.hasOwn(boards, key) && !boardPattern.test(key))
+    throw new Problem(
+      "Use a board like greenhouse:stripe, lever:paytm, ashby:composio, workable:seekho, smartrecruiters:qadinc or recruitee:framestore.",
+    );
   return key;
 }
 export function queryOf(value = {}) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Problem("Check your search filters.");
   const { sources = Object.keys(boards) } = value;
-  if (!Array.isArray(sources) || !sources.length || sources.length > 12)
-    throw new Problem("Select between one and twelve job boards.");
+  if (!Array.isArray(sources) || !sources.length || sources.length > maxBoards)
+    throw new Problem("Select between one and " + maxBoards + " job boards.");
   const q = { sources: [...new Set(sources.map(boardId))] };
   for (const key of ["role", "location", "mode", "type", "company", "terms", "minPay", "currency"])
     q[key] = strings(value[key]);
+  q.payPeriod =
+    typeof value.payPeriod === "string" && Object.hasOwn(payPeriods, value.payPeriod)
+      ? value.payPeriod
+      : "year";
+  q.start = validMonth(value.start) ? String(value.start) : "";
+  q.confirmedStart = !!q.start && value.confirmedStart === true;
+  q.postedWithin = validWindow(value.postedWithin) ? value.postedWithin : "";
+  q.graduation = /^20\d{2}$/.test(value.graduation) ? String(value.graduation) : "";
   return q;
 }
 function config(key) {
   const [vendor, slug] = key.includes(":") ? key.split(":") : ["greenhouse", key];
-  const base =
-    vendor === "lever"
-      ? `https://api.lever.co/v0/postings/${slug}`
-      : `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`;
+  const base = {
+    ashby: "https://api.ashbyhq.com/posting-api/job-board/" + slug,
+    lever: "https://api.lever.co/v0/postings/" + (slug === "wayground" ? "Wayground" : slug),
+    recruitee: "https://" + slug + ".recruitee.com/api/offers/",
+    greenhouse: "https://boards-api.greenhouse.io/v1/boards/" + slug + "/jobs",
+    workable: "https://apply.workable.com/api/v1/widget/accounts/" + slug,
+    smartrecruiters: "https://api.smartrecruiters.com/v1/companies/" + slug + "/postings",
+  }[vendor];
   return {
     vendor,
     slug,
     base,
-    company: boards[slug] || slug.replace(/(^|[-_])\w/g, (s) => s.toUpperCase()).replace(/[-_]/g, " "),
+    company:
+      boards[key] ||
+      (vendor === "greenhouse" && boards[slug]) ||
+      slug.replace(/(^|[-_])\w/g, (s) => s.toUpperCase()).replace(/[-_]/g, " "),
   };
 }
 export function parseListing(value) {
   if (!webLink(value)) return null;
   const url = new URL(value),
     path = url.pathname.split("/").filter(Boolean);
+  if (url.protocol !== "https:" || url.port) return null;
   let board, id;
   if (["job-boards.greenhouse.io", "boards.greenhouse.io"].includes(url.hostname)) {
     board = "greenhouse:" + path[0];
     id = path[1] === "jobs" ? path[2] : null;
-  } else if (url.hostname === "jobs.lever.co") {
-    board = "lever:" + path[0];
+  } else if (["jobs.lever.co", "jobs.ashbyhq.com"].includes(url.hostname)) {
+    board = (url.hostname === "jobs.lever.co" ? "lever:" : "ashby:") + path[0];
     id = path[1];
+  } else if (url.hostname === "apply.workable.com" && path[1] === "j") {
+    board = "workable:" + path[0];
+    id = path[2];
+  } else if (/^[a-z0-9][a-z0-9-]{0,46}\.recruitee\.com$/.test(url.hostname) && path[0] === "o") {
+    if (!/^[a-z0-9_-]{1,220}$/i.test(path[1] || "")) return null;
+    return { board: "recruitee:" + url.hostname.split(".")[0], slug: path[1] };
+  } else if (url.hostname === "jobs.smartrecruiters.com") {
+    board = "smartrecruiters:" + path[0];
+    id = path[1]?.match(/^\d+(?=-|$)/)?.[0];
   } else {
     const host = url.hostname.replace(/^(www|careers)\./, "");
-    const slug = Object.keys(boards).find((b) => host === b + ".com");
+    const slug = Object.keys(boards).find((b) => !b.includes(":") && host === b + ".com");
     if (slug) {
       board = slug;
       id = url.searchParams.get("gh_jid");
@@ -99,48 +142,155 @@ export function parseListing(value) {
   return { board: boardId(board), id };
 }
 const validId = (value) => /^[a-z0-9_-]{1,72}$/i.test(String(value));
-// A range in a job description could be hourly, monthly or annual.
-// Only compare explicit yearly pay, and keep the employer's currency.
+// A graduation year, posting date or application deadline isn't a start date.
+// Keep the employer's words alongside the match so readers can verify it.
+const months = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+const startPattern =
+  /\b(?:start(?:ing|s)?(?:\s+(?:date|month))?|join(?:ing)?(?:\s+date)?|available\s+from|commenc(?:ing|es))\s*[:–-]?\s*(?:(?:in|on|from|by|of|early|mid|late)\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?(20\d{2})\b/i;
+export function timing(text = "") {
+  const facts = {};
+  const match = text.match(startPattern);
+  if (match) {
+    const month = months.indexOf(match[1].slice(0, 3).toLowerCase()) + 1;
+    facts.startMonth = match[2] + "-" + String(month).padStart(2, "0");
+    facts.startText = match[0];
+  } else if (
+    /\b(?:immediate joiners? only|must (?:join|start) immediately|immediate start required)\b/i.test(text)
+  ) {
+    facts.immediate = true;
+  }
+  const condition = text
+    .split(/[\n•]|(?<=[.?!])\s+/)
+    .find((line) =>
+      /\b(?:20\d\d\s+(?:graduates?|grads?|batch)|(?:graduat(?:ion|ing|e)|class of|batch of).{0,48}?\b20\d\d\b)/i.test(
+        line,
+      ),
+    );
+  if (condition) {
+    facts.eligibility = strings(condition, 220);
+    const required = condition.match(/\b(20\d\d)\s+(?:graduates?|grads?|batch)\b[^.]{0,48}\bonly\b/i);
+    if (required && !/(?:20\d\d|[/-]\d\d).*(?:20\d\d|[/-]\d\d)/.test(condition))
+      facts.requiredYear = required[1];
+  }
+  return facts;
+}
+function priority(job, q) {
+  if (!q.start) return 0;
+  if (job.startMonth === q.start) return 1;
+  return job.startMonth || job.immediate ? -1 : 0;
+}
+// Compare like for like. A missing pay period never means "per year".
+function periodFor(value) {
+  const label = trim(value);
+  if (/\b(?:annual(?:ly)?|year(?:ly)?|annum)\b/i.test(label)) return "year";
+  if (/\bmonth(?:ly)?\b/i.test(label)) return "month";
+  if (/\bweek(?:ly)?\b/i.test(label)) return "week";
+  if (/\b(?:day|daily)\b/i.test(label)) return "day";
+  if (/\bhour(?:ly)?\b/i.test(label)) return "hour";
+  return "";
+}
 function payInformation(entry) {
-  const ranges = (entry.pay_input_ranges || []).map((r) => ({
-    min: r.min_cents / 100,
-    max: r.max_cents / 100,
-    currency: r.currency_type,
-    annual: /\b(annual(?:ly)?|year(?:ly)?|annum)\b/i.test(r.title),
-  }));
+  const ranges = (entry.pay_input_ranges || [])
+    .filter((r) => Number.isFinite(r.min_cents) && Number.isFinite(r.max_cents))
+    .map((r) => ({
+      min: r.min_cents / 100,
+      max: r.max_cents / 100,
+      currency: r.currency_type,
+      period: periodFor(r.title),
+    }));
   const lever = entry.salaryRange;
-  if (lever) ranges.push({ ...lever, annual: ["per-year", "year", "yearly"].includes(lever.interval) });
-  const valid = ranges.filter(
-    (r) =>
-      Number.isFinite(r.min) && Number.isFinite(r.max) && r.max >= r.min && /^[A-Z]{3}$/.test(r.currency),
-  );
-  if (!valid.length) return {};
-  const pay = valid.map((r) => ({ currency: r.currency, min: r.min, max: r.max, annual: r.annual }));
+  if (lever) ranges.push({ ...lever, period: periodFor(lever.interval) });
+  if (entry.shouldDisplayCompensationOnJobPostings) {
+    for (const component of entry.compensation?.summaryComponents || []) {
+      if (component.compensationType !== "Salary") continue;
+      ranges.push({
+        min: component.minValue,
+        max: component.maxValue,
+        currency: component.currencyCode,
+        period: /^1 (YEAR|MONTH|WEEK|DAY|HOUR)$/i.test(component.interval)
+          ? periodFor(component.interval)
+          : "",
+      });
+    }
+  }
+  const pay = ranges
+    .filter(
+      (r) =>
+        Number.isFinite(r.min) &&
+        Number.isFinite(r.max) &&
+        r.max >= r.min &&
+        r.min >= 0 &&
+        /^[A-Z]{3}$/.test(r.currency),
+    )
+    .map(({ currency, min, max, period }) => ({ currency, min, max, period }));
+  if (!pay.length) return {};
   const salary = pay
     .map(
-      (r) =>
-        r.currency +
+      ({ currency, min, max, period }) =>
+        currency +
         " " +
-        r.min.toLocaleString("en-US") +
-        " – " +
-        r.max.toLocaleString("en-US") +
-        (r.annual ? " / year" : ""),
+        min.toLocaleString("en-US") +
+        (max === min ? "" : " – " + max.toLocaleString("en-US")) +
+        (period ? " / " + period : ""),
     )
     .join(" · ");
   return { salary, pay };
 }
-export function asJob(entry, key) {
+// Use explicit workplace language only. A posting can discuss remote
+// customers, interviews or teammates without offering a remote job.
+function describedWorkplace(text) {
+  const modes = new Set();
+  const pattern =
+    /\b(?:(?:workplace|work (?:model|mode|arrangement)|location|this (?:role|position|internship) is)\s*[:–-]?\s*(?:an? )?(?:fully |100% )?(on[- ]?site|in[- ]office|remote|hybrid)\b|(on[- ]?site|in[- ]office|remote|hybrid)\s+(?:internship|role|position|job)\b)/gi;
+  for (const match of text.matchAll(pattern)) {
+    if (
+      /\b(?:not|no|excluding|without|isn.t|is not)\s+(?:an? |fully |100% )?$/i.test(
+        text.slice(Math.max(0, match.index - 25), match.index),
+      )
+    )
+      continue;
+    const value = (match[1] || match[2]).toLowerCase();
+    modes.add(value === "hybrid" ? "Hybrid" : value === "remote" ? "Remote" : "On-site");
+  }
+  return modes.size === 1 ? [...modes][0] : "";
+}
+export function asJob(entry, key, name) {
   const { vendor, slug, company } = config(key);
+  if (vendor === "workable") entry = workableEntry(entry, slug, name);
+  if (vendor === "recruitee") entry = recruiteeEntry(entry, slug);
+  if (vendor === "smartrecruiters") entry = smartEntry(entry, slug);
+  if (!entry || entry.active === false || entry.published === false || entry.isListed === false)
+    return null;
   const lever = vendor === "lever";
-  const place = strings(lever ? entry.categories?.location : entry.location?.name);
-  const location = /^(n\/?a|null|undefined|-+|hybrid|remote|on[- ]?site)$/i.test(place) ? "" : place;
-  const url = webLink(lever ? entry.hostedUrl : entry.absolute_url);
+  const ashby = vendor === "ashby";
+  if (ashby && entry.isListed !== true) return null;
+  const place = strings(
+    ashby
+      ? [entry.location, ...(entry.secondaryLocations || []).map((l) => l.location)]
+          .filter(Boolean)
+          .join(" · ")
+      : lever
+        ? entry.categories?.allLocations?.join(" · ") || entry.categories?.location
+        : entry.location?.name,
+  );
+  const location = /^(n\/?a|null|undefined|-+|hybrid|remote|on[- ]?site|in[- ]?office)$/i.test(place)
+    ? ""
+    : place;
+  const url = webLink(ashby ? entry.jobUrl : lever ? entry.hostedUrl : entry.absolute_url);
+  const applyUrl = webLink(entry.applyUrl);
   const title = strings(lever ? entry.text : entry.title);
   if (
     entry.id == null ||
     !validId(entry.id) ||
     !title ||
-    !url ||
+    !url.startsWith("https://") ||
+    /^(?:(?:join (?:our|the) )?talent (?:pool|community|network)|(?:open|spontaneous|general|speculative) applications?)[.! ]*$/i.test(
+      title,
+    ) ||
+    /^(?:test|testing|sample|demo|dummy|placeholder|do not apply)(?: job| role| position| listing| opening| posting)?[ !.\d-]*$/i.test(
+      title,
+    ) ||
+    /\b(?:do not apply|test posting|test requisition|this is a test|applications? closed)\b/i.test(title) ||
     Date.parse(entry.application_deadline) <= Date.now()
   )
     return null;
@@ -151,13 +301,17 @@ export function asJob(entry, key) {
       .join(" ");
   const work = [
       entry.workplaceType,
+      ashby && entry.isRemote ? "remote" : "",
       title,
       place,
       metadata(/workplace|work (mode|arrangement)|remote/i),
     ].join(" "),
-    type = [title, entry.categories?.commitment, metadata(/employment type|job type|commitment/i)].join(
-      " ",
-    );
+    type = [
+      title,
+      entry.employmentType,
+      entry.categories?.commitment,
+      metadata(/employment type|job type|commitment/i),
+    ].join(" ");
   const mode = /\bhybrid\b/i.test(work)
     ? "Hybrid"
     : /\b(on-?site|in.office)\b/i.test(work)
@@ -165,106 +319,395 @@ export function asJob(entry, key) {
       : /\b(remote|home.based|work from home)\b/i.test(work)
         ? "Remote"
         : "";
-  const jobType = /\bintern(ship)?\b/i.test(type)
-    ? "Internship"
-    : /\bcontract(or)?\b/i.test(type)
-      ? "Contract"
-      : /\bpart.time\b/i.test(type)
-        ? "Part-time"
-        : /\bfull.time\b/i.test(type)
-          ? "Full-time"
-          : /\btemporary\b/i.test(type)
-            ? "Temporary"
-            : /\bvolunteer\b/i.test(type)
-              ? "Volunteer"
-              : "";
-  const desc = lever
-    ? [
-        entry.descriptionPlain,
-        ...(entry.lists || []).map((l) => [l.text, textOnly(l.content)].join("\n")),
-        entry.additionalPlain,
-      ]
-        .filter(Boolean)
-        .join("\n\n")
-        .slice(0, 22000)
-    : textOnly(entry.content);
+  // Some index records label permanent managers as "Intern". Respect
+  // an explicit intern title. Discard contradictory metadata in all others.
+  const internship = /\bintern(ship)?s?\b/i;
+  const conflicting =
+    /\b(?:sr|senior|lead|manager|director|principal|head|vp|associate|executive|apprentice|staff|chief|architect)\b/i;
+  const jobType =
+    internship.test(title) || (internship.test(type) && !conflicting.test(title))
+      ? "Internship"
+      : /\bcontract(or)?\b/i.test(type)
+        ? "Contract"
+        : /\bpart[- ]?time\b/i.test(type)
+          ? "Part-time"
+          : /\bfull[- ]?time\b/i.test(type)
+            ? "Full-time"
+            : /\btemporary\b/i.test(type)
+              ? "Temporary"
+              : /\bvolunteer\b/i.test(type)
+                ? "Volunteer"
+                : "";
+  const desc = ashby
+    ? strings(entry.descriptionPlain, 22000) || textOnly(entry.descriptionHtml)
+    : lever
+      ? [
+          trim(entry.descriptionPlain) ||
+            textOnly(entry.description) ||
+            trim(entry.descriptionBodyPlain) ||
+            textOnly(entry.descriptionBody),
+          ...(entry.lists || []).map((l) => [l.text, textOnly(l.content)].join("\n")),
+          trim(entry.additionalPlain) || textOnly(entry.additional),
+        ]
+          .filter(Boolean)
+          .join("\n\n")
+          .slice(0, 22000)
+      : textOnly(entry.content);
   const salary = payInformation(entry);
+  const publishedBy = boards[key] || strings(entry.company_name) || company;
+  // Some recruitment firms publish a job on a client's behalf. Do not infer
+  // the client from a title, contact email, or unrelated company mentions.
+  const client =
+    key === "lever:weekdayworks" &&
+    /for one of our clients/i.test(desc) &&
+    desc.match(/^\s*Company Name:\s*([^\r\n]{2,100})$/im)?.[1]?.trim();
+  const stipend =
+    jobType === "Internship" &&
+    desc
+      .split(/[\n•]|(?<=[.!?])\s+/)
+      .find(
+        (line) =>
+          /\b(?:unpaid internship|paid internship|internship (?:is )?unpaid|(?:monthly|internship|competitive) stipend|stipend\s*(?:of\b|:|₹|rs\.?|inr\b))/i.test(
+            line,
+          ) &&
+          !/training|learning|equipment|transport|travel|relocation|lunch|meals?|internet|wellness|fitness/i.test(
+            line,
+          ),
+      );
+
   return {
     id: `${vendor}-${slug}-${entry.id}`,
-    source: lever ? "Lever" : "Greenhouse",
+    source: providers[vendor],
     board: key,
     listingId: String(entry.id),
     title,
-    company: strings(entry.company_name) || company,
+    company: client || publishedBy,
+    ...(client ? { publishedBy } : {}),
+    ...(stipend ? { stipendText: strings(stipend, 230) } : {}),
     url,
+    ...(applyUrl && new URL(applyUrl).origin === new URL(url).origin ? { applyUrl } : {}),
     location,
-    mode,
+    mode: mode || describedWorkplace(desc),
     type: jobType,
-    posted: entry.first_published || entry.createdAt || null,
+    posted: entry.first_published || entry.publishedAt || entry.createdAt || null,
     expires: entry.application_deadline || null,
     updated: entry.updated_at || entry.createdAt || null,
     ...salary,
+    ...(ashby &&
+    !salary.salary &&
+    entry.shouldDisplayCompensationOnJobPostings &&
+    entry.compensation?.compensationTierSummary
+      ? { salary: strings(entry.compensation.compensationTierSummary) }
+      : {}),
+    ...timing(desc),
     ...(desc ? { description: desc } : {}),
   };
 }
 async function boardJobs(key, read, content) {
   const { vendor, base } = config(key);
-  const params =
-    vendor === "lever" ? "?mode=json" : "?pay_transparency=true" + (content ? "&content=true" : "");
-  const feed = await read(base + params, {}, content ? 24_000_000 : 10_000_000);
-  const list = vendor === "lever" ? feed : feed.jobs;
+  const params = {
+    ashby: "?includeCompensation=true",
+    lever: "?mode=json",
+    workable: "?details=true",
+    recruitee: "",
+    greenhouse: "?pay_transparency=true" + (content ? "&content=true" : ""),
+  };
+  // Only the public read retries. Do not multiply provider errors or rate limits.
+  async function request(url) {
+    const attempt = (ms) =>
+      read(url, { signal: AbortSignal.timeout(ms) }, content ? 24_000_000 : 10_000_000);
+    try {
+      return await attempt(8000);
+    } catch (error) {
+      const transient =
+        error.name === "TimeoutError" ||
+        ["ETIMEDOUT", "ECONNRESET", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"].includes(
+          error.cause?.code,
+        );
+      if (!transient) throw error;
+      return attempt(4000);
+    }
+  }
+  const feed =
+    vendor === "smartrecruiters"
+      ? { jobs: await smartPages(base, request) }
+      : await request(base + params[vendor]);
+  const list = vendor === "lever" ? feed : vendor === "recruitee" ? feed.offers : feed.jobs;
   if (!Array.isArray(list)) throw new Problem("This board did not return any listings.");
-  return list.map((e) => asJob(e, key)).filter(Boolean);
-}
-async function cachedBoard(key, read, content, refresh) {
-  if (read !== jsonAt) return boardJobs(key, read, content);
-  const name = key + (content && !key.startsWith("lever:") ? ":full" : "");
-  const existing = cache.get(name);
-  // A manual refresh can bypass the normal cache. Coalesce bursts and
-  // simultaneous requests from different workspaces on the same host.
-  const ttl = refresh ? 60_000 : 15 * 60_000;
-  if (existing && Date.now() - existing.fetched < ttl) return existing.jobs;
-  if (cache.size >= 30) cache.delete(cache.keys().next().value);
-  const jobs = boardJobs(key, read, content).catch((e) => {
-    cache.delete(name);
-    throw e;
-  });
-  cache.set(name, { jobs, fetched: Date.now() });
+  const jobs = [];
+  for (const entry of list) {
+    try {
+      const job = asJob(entry, key, feed.name);
+      if (job && publicListing(job)) jobs.push(job);
+    } catch {
+      /* One incomplete posting must not hide other published jobs. */
+    }
+  }
   return jobs;
 }
-export async function findJobs(query, read = jsonAt) {
-  const q = queryOf(query);
-  const offset = Number.isSafeInteger(query.offset) && query.offset > 0 ? query.offset : 0;
-  const results = await Promise.allSettled(
-    q.sources.map((key) => cachedBoard(key, read, !!q.terms, query.refresh === true && offset === 0)),
+
+function publicListing(job) {
+  const url = new URL(job.url);
+  if (
+    url.port ||
+    !url.hostname.includes(".") ||
+    /(?:^|\.)(?:example\.(?:com|org|net)|test|invalid|local|localhost|example)$/.test(url.hostname) ||
+    /^[\d.]+$/.test(url.hostname)
+  )
+    return false;
+  if (
+    ["job-boards.greenhouse.io", "boards.greenhouse.io"].includes(url.hostname) ||
+    (job.board.includes(":") && !job.board.startsWith("greenhouse:"))
+  ) {
+    const ref = parseListing(job.url);
+    return (
+      ref?.board === job.board && (ref.slug ? job.board.startsWith("recruitee:") : ref.id === job.listingId)
+    );
+  }
+  return true;
+}
+
+async function cachedBoard(key, read, content, refresh, catalog) {
+  if (read !== jsonAt && !catalog)
+    return { jobs: await boardJobs(key, read, content), fetched: Date.now() };
+  const scope = catalog || read;
+  if (!caches.has(scope)) caches.set(scope, new Map());
+  const cache = caches.get(scope);
+  const name = key + (content && config(key).vendor === "greenhouse" ? ":full" : "");
+  const now = Date.now();
+  const ttl = refresh ? 60_000 : 15 * 60_000;
+  if (!content && config(key).vendor === "greenhouse") {
+    const full = key + ":full";
+    const newer = cache.get(full) || catalog?.read(full, now - ttl, now);
+    if (newer && newer.fetched <= now && now - newer.fetched < ttl) {
+      cache.set(full, newer);
+      return { jobs: await newer.jobs, fetched: newer.fetched };
+    }
+  }
+  const existing = cache.get(name);
+  if (existing && existing.fetched <= now && now - existing.fetched < ttl)
+    return { jobs: await existing.jobs, fetched: existing.fetched };
+  if (cache.size >= maxBoards * 2) cache.delete(cache.keys().next().value);
+  const stored = catalog?.read(name, now - ttl, now);
+  if (stored) {
+    cache.set(name, stored);
+    return stored;
+  }
+  const jobs = boardJobs(key, read, content)
+    .then((rows) => {
+      // A newer Greenhouse index must supersede a previous full feed (and vice versa).
+      if (config(key).vendor === "greenhouse") {
+        const other = name === key ? key + ":full" : key;
+        if (!cache.has(other) || cache.get(other).fetched < now) {
+          cache.delete(other);
+          catalog?.forget(other);
+        }
+      }
+      catalog?.write(name, rows, now);
+      return rows;
+    })
+    .catch((e) => {
+      cache.delete(name);
+      catalog?.forget(name);
+      throw e;
+    });
+  cache.set(name, { jobs, fetched: now });
+  return { jobs: await jobs, fetched: now };
+}
+
+// Keep requests bounded even for a profile with many boards selected.
+async function settleLimited(items, limit, work, report) {
+  const all = [];
+  let cursor = 0,
+    completed = 0,
+    failed = 0;
+  report?.({ completed, failed, total: items.length });
+  async function run() {
+    while (cursor < items.length) {
+      const i = cursor++;
+      try {
+        all[i] = { value: await work(items[i]) };
+      } catch {
+        failed++;
+        all[i] = { failed: true };
+      }
+      completed++;
+      report?.({ completed, failed, total: items.length });
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  return all;
+}
+
+// Cache a posting only across requests for the same public index revision.
+function readIndexed(result, item, read, catalog) {
+  if (!indexes.has(result.jobs)) indexes.set(result.jobs, new Map());
+  const saved = indexes.get(result.jobs);
+  if (!saved.has(item.id)) {
+    const current = details(item.board, item.listingId, read, { catalog }).catch((error) => {
+      if (error.status === 404) return null;
+      saved.delete(item.id);
+      throw error;
+    });
+    saved.set(item.id, current);
+  }
+  return saved.get(item.id);
+}
+
+// When a board republishes identical copy under multiple requisition IDs,
+// keep the newest. Never collapse two different cities or departments
+// based only on the title.
+function withoutReposts(jobs) {
+  const seen = new Set();
+  return jobs.filter((job) => {
+    if (!job.description || job.description.length < 250) return true;
+    const fingerprint = JSON.stringify([
+      job.board,
+      job.company,
+      job.title,
+      job.location,
+      job.type,
+      job.mode,
+      job.salary,
+      job.description,
+    ]);
+    if (seen.has(fingerprint)) return false;
+    seen.add(fingerprint);
+    return true;
+  });
+}
+
+// The saved profile and the current query are separate predicates. Clearing
+// a search field, loading an old search or editing a URL can't widen the profile.
+export async function collectJobs(query, read = jsonAt, { prefs, catalog, report } = {}) {
+  if (!query || typeof query !== "object" || Array.isArray(query))
+    throw new Problem("Check your search filters.");
+  const base = prefs && queryOf(prefs);
+  const q = queryOf({ ...query, sources: query?.sources ?? base?.sources });
+  const criteria = [base, q].filter(Boolean);
+  const sources = q.sources.filter((s) => !base || base.sources.includes(s));
+  if (!sources.length) throw new Problem("Choose a board included in your profile preferences.");
+  const refresh = query.refresh === true && !query.offset;
+  const timingQuery = { start: q.start || base?.start };
+  const needDates = criteria.some((c) => c.start || c.graduation);
+  const needText = criteria.some((c) => c.terms || c.mode);
+  const shallow = criteria.map((c) => ({ ...c, terms: "", confirmedStart: false }));
+  const filter = (job) =>
+    !catalog?.hidden(job.id) &&
+    !(Date.parse(job.expires) <= Date.now()) &&
+    shallow.every((c) => filterJob(job, c.mode && !job.mode ? { ...c, mode: "" } : c));
+  const results = await settleLimited(
+    sources,
+    14,
+    async (key) => {
+      const vendor = config(key).vendor;
+      if (
+        (needDates || needText) &&
+        vendor === "greenhouse" &&
+        read === jsonAt &&
+        criteria.some((c) => c.type || c.location || c.role || c.company)
+      ) {
+        const index = await cachedBoard(key, read, false, refresh, catalog);
+        if (!index.jobs.some(filter)) return { jobs: [], fetched: index.fetched };
+      }
+      const result = await cachedBoard(key, read, needText || needDates, refresh, catalog);
+      if (vendor !== "smartrecruiters" || !(needDates || needText)) return result;
+      const candidates = result.jobs.filter(filter);
+      // Public indexes contain no description. Read the individual postings
+      // for targeted searches, never forward private keywords to the portal.
+      const full = await settleLimited(candidates.slice(0, 12), 3, (j) =>
+        readIndexed(result, j, read, catalog),
+      );
+      return {
+        fetched: result.fetched,
+        partial: candidates.length > full.length || full.some((r) => r.failed),
+        jobs: candidates
+          .map((j, i) => (full[i]?.value === null ? null : full[i]?.value || j))
+          .filter(Boolean),
+      };
+    },
+    report,
   );
-  const failed = q.sources.filter((_, i) => results[i].status === "rejected");
+  const failed = sources.filter((_, i) => results[i].failed);
+  const partial = sources.filter((_, i) => results[i].value?.partial);
   if (failed.length === results.length)
     throw new Problem("No selected board could be reached. Check the board names and try again.", 502);
   const timestamp = (job) => new Date(job.posted || job.updated || 0).getTime() || 0;
-  const jobs = uniqueJobs(
-    results
-      .flatMap((r) => r.value || [])
-      .filter((job) => !(Date.parse(job.expires) <= Date.now()) && filterJob(job, q))
-      .sort((a, b) => timestamp(b) - timestamp(a) || a.id.localeCompare(b.id)),
+  const jobs = withoutReposts(
+    uniqueJobs(
+      results
+        .flatMap((r) => r.value?.jobs || [])
+        .filter(
+          (job) =>
+            !catalog?.hidden(job.id) &&
+            !(Date.parse(job.expires) <= Date.now()) &&
+            criteria.every((c) => filterJob(job, c)),
+        )
+        .sort(
+          (a, b) =>
+            priority(b, timingQuery) - priority(a, timingQuery) ||
+            timestamp(b) - timestamp(a) ||
+            a.id.localeCompare(b.id),
+        ),
+    ),
   );
   return {
     failed,
-    checkedAt: new Date().toISOString(),
+    partial,
+    boardCount: sources.length,
+    checkedAt: new Date(
+      Math.min(...results.filter((r) => r.value).map((r) => r.value.fetched)),
+    ).toISOString(),
     total: jobs.length,
+    ...(timingQuery.start
+      ? { matchingStarts: jobs.filter((j) => j.startMonth === timingQuery.start).length }
+      : {}),
+    jobs,
+  };
+}
+export async function findJobs(query, read = jsonAt, options) {
+  const { jobs, ...summary } = await collectJobs(query, read, options);
+  const offset = Number.isSafeInteger(query.offset) && query.offset > 0 ? query.offset : 0;
+  return {
+    ...summary,
     jobs: jobs
       .slice(offset, offset + 60)
       .map((j) => ({ ...j, description: j.description?.slice(0, 1100) })),
   };
 }
-export async function details(key, id, read = jsonAt) {
+export async function details(key, id, read = jsonAt, { fresh = false, catalog, slug: pastedSlug } = {}) {
   key = boardId(key);
-  if (!validId(id)) throw new Problem("Choose a valid listing.");
+  const { vendor, slug } = config(key);
+  if (vendor === "recruitee" && typeof pastedSlug === "string" && /^[a-z0-9_-]{1,220}$/i.test(pastedSlug)) {
+    const rows = await boardJobs(key, read, true);
+    const found = rows.find((job) => parseListing(job.url)?.slug === pastedSlug);
+    if (!found) throw new Problem("This job is no longer publicly listed.", 404);
+    return found;
+  }
+  if ((typeof id !== "string" && typeof id !== "number") || !validId(id))
+    throw new Problem("Choose a valid listing.");
+  try {
+    return await readListing(key, id, read, { fresh, catalog });
+  } catch (error) {
+    if (error.status === 404) catalog?.withdraw(key, vendor + "-" + slug + "-" + id);
+    throw error;
+  }
+}
+async function readListing(key, id, read, { fresh, catalog }) {
   const { base, vendor } = config(key);
-  const data = await read(base + "/" + id + (vendor === "lever" ? "?mode=json" : "?pay_transparency=true"));
-  const job = asJob(data, key);
-  if (!job || job.listingId !== String(id))
-    throw new Problem("We couldn’t read this role. Check the link or enter it by hand.", 404);
+  let job;
+  if (vendor === "ashby" || vendor === "workable" || vendor === "recruitee") {
+    const jobs = fresh
+      ? await boardJobs(key, read, true)
+      : (await cachedBoard(key, read, true, true, catalog)).jobs;
+    job = jobs.find((j) => j.listingId === String(id));
+  } else {
+    const params =
+      vendor === "lever" ? "?mode=json" : vendor === "greenhouse" ? "?pay_transparency=true" : "";
+    job = asJob(await read(base + "/" + id + params), key);
+  }
+  if (!job || job.listingId !== String(id) || Date.parse(job.expires) <= Date.now() || !publicListing(job))
+    throw new Problem("This job is no longer publicly listed.", 404);
   return job;
 }
 export async function github({ user }) {

@@ -21,15 +21,145 @@ export const boards = {
   airbnb: "Airbnb",
   cloudflare: "Cloudflare",
   canonical: "Canonical",
+  hackerrank: "HackerRank",
+  rubrik: "Rubrik",
+  "lever:fampay": "Fam",
+  "lever:paytm": "Paytm",
+  "lever:zeta": "Zeta",
+  "lever:meesho": "Meesho",
+  "ashby:composio": "Composio",
+  "ashby:sarvam": "Sarvam",
+  "ashby:g2": "G2",
+  "ashby:interview-kickstart": "Interview Kickstart",
+  "lever:drivetrain": "Drivetrain",
+  enterpret: "Enterpret",
+  karya: "Karya",
+  formaaiinc3: "Forma.ai",
+  "66degrees": "66degrees",
+  "lever:paytmpayments": "Paytm Payments Services",
+  "lever:hevodata": "Hevo Data",
+  "lever:weekdayworks": "Weekday AI",
+  "lever:clovirtualfashion": "CLO Virtual Fashion",
+  "lever:merklescience": "Merkle Science",
+  "ashby:atlys": "Atlys",
+  instawork: "Instawork",
+  okta: "Okta",
+  gitlab: "GitLab",
+  twilio: "Twilio",
+  mongodb: "MongoDB",
+  databricks: "Databricks",
+  toast: "Toast",
+  "lever:cred": "CRED",
+  "ashby:certa": "Certa",
+  "ashby:ema": "Ema",
+  "ashby:elevenlabs": "ElevenLabs",
+  "ashby:cartesia": "Cartesia",
+  "workable:seekho": "Seekho",
+  "workable:bestex-research": "BestEx Research",
+  "workable:richpanel-1": "Richpanel",
+  "workable:lokal-app": "Lokal App",
+  "workable:wati-dot-i-o": "WATI.io",
+  "workable:arena-investors-lp": "CCaventus Asset Management",
+  "workable:iglooinsure": "Igloo",
+  "workable:spt-labtech": "SPT Labtech",
+  "workable:luxasia": "LUXASIA",
+  "workable:lakshyadigitalglobal": "Lakshya Digital",
+  "workable:apna": "Apna",
+  "workable:2070health": "2070 Health",
+  "smartrecruiters:freshworks": "Freshworks",
+  "smartrecruiters:hitachisolutions": "Hitachi Solutions",
+  "smartrecruiters:aristanetworks": "Arista Networks",
+  "smartrecruiters:qadinc": "QAD, Inc.",
+  "smartrecruiters:sutherland": "Sutherland",
+  "smartrecruiters:westerndigital": "Western Digital",
+  "lever:wayground": "Wayground",
+  "lever:idt": "IDT",
+  "workable:youtrip": "YouTrip",
+  globalizationpartners: "G-P",
+  "ashby:outmarket": "Outmarket AI",
+  "ashby:certifyos": "CertifyOS",
+  "ashby:kantiv": "Kantiv",
+  "smartrecruiters:phonepelimited": "PhonePe",
+  "smartrecruiters:intuitive": "Intuitive",
+  "recruitee:futureworks": "FutureWorks Studios",
+  "recruitee:careersdeltacapita": "Delta Capita",
+  "recruitee:framestore": "Framestore",
+  "recruitee:aidigital": "AI Digital",
+  "recruitee:brainsquare": "Brainsquare",
+  "recruitee:oneworks": "One Works",
 };
+export const maxBoards = 100;
+export const providers = {
+  greenhouse: "Greenhouse",
+  lever: "Lever",
+  ashby: "Ashby",
+  workable: "Workable",
+  smartrecruiters: "SmartRecruiters",
+  recruitee: "Recruitee",
+};
+export const payPeriods = {
+  year: "Annual",
+  month: "Monthly",
+  week: "Weekly",
+  day: "Daily",
+  hour: "Hourly",
+};
+export const postingWindows = {
+  1: "Past 24 hours",
+  7: "Past week",
+  30: "Past 30 days",
+  90: "Past 90 days",
+};
+export const validWindow = (value) => typeof value === "string" && Object.hasOwn(postingWindows, value);
+export const boardPattern =
+  /^(greenhouse|lever|ashby|workable|smartrecruiters|recruitee):[a-z0-9][a-z0-9_-]{0,46}$/;
+// Accept only recognized public careers hosts. Keep just the board key,
+// never a pasted query string, referral token or user-supplied endpoint.
+export function boardFromInput(value) {
+  let key = trim(value).toLowerCase();
+  if (key.startsWith("https://")) {
+    let url;
+    try {
+      url = new URL(key);
+    } catch {
+      return "";
+    }
+    if (url.port || url.username || url.password) return "";
+    const vendor = {
+      "boards.greenhouse.io": "greenhouse",
+      "job-boards.greenhouse.io": "greenhouse",
+      "jobs.lever.co": "lever",
+      "jobs.ashbyhq.com": "ashby",
+      "apply.workable.com": "workable",
+      "jobs.smartrecruiters.com": "smartrecruiters",
+      "careers.smartrecruiters.com": "smartrecruiters",
+    }[url.hostname];
+    const slug = url.pathname.split("/")[1];
+    const site = /^([a-z0-9][a-z0-9-]{0,46})\.recruitee\.com$/.exec(url.hostname);
+    if (site) key = "recruitee:" + site[1];
+    else {
+      if (!vendor || !slug || (vendor === "workable" && slug === "j")) return "";
+      key = vendor + ":" + slug;
+    }
+  }
+  const short = key.replace(/^greenhouse:/, "");
+  if (Object.hasOwn(boards, short)) return short;
+  return boardPattern.test(key) ? key : "";
+}
 export const initialPrefs = {
   role: "",
   location: "",
   mode: "",
   type: "",
+  start: "",
+  confirmedStart: false,
+  boardVersion: 3,
+  graduation: "",
+  postedWithin: "",
   company: "",
   terms: "",
   minPay: "",
+  payPeriod: "year",
   currency: "INR",
   sources: Object.keys(boards),
 };
@@ -47,102 +177,6 @@ export const initialProfile = {
   education: "",
   answers: [],
 };
-const examples = [
-  [
-    "Software Engineer",
-    "Orbit Studio",
-    "Remote",
-    "Worldwide",
-    "Full-time",
-    "Build scheduling tools with React and SQL so teams can swap shifts without double bookings.",
-    "React, SQL, Testing",
-  ],
-  [
-    "Marketing Intern",
-    "Fold Press",
-    "Hybrid",
-    "Mumbai, India",
-    "Internship",
-    "Help launch new books, write newsletters and measure which campaigns bring readers back.",
-    "Copywriting, Social media, Analytics",
-  ],
-  [
-    "Financial Analyst",
-    "Common Forms",
-    "Hybrid",
-    "Pune, India",
-    "Full-time",
-    "Prepare monthly forecasts, reconcile expenses and explain changes in the budget to the operations team.",
-    "Excel, Forecasting, Accounting",
-  ],
-  [
-    "Staff Nurse",
-    "Union",
-    "On-site",
-    "Chennai, India",
-    "Full-time",
-    "Coordinate patient care in a general ward, keep charts current and support families through discharge. Nursing registration is required.",
-    "Patient care, Nursing, Communication",
-  ],
-  [
-    "Sales Manager",
-    "Signal",
-    "Remote",
-    "India",
-    "Full-time",
-    "Lead a regional account team, coach sales representatives and work with customers on renewals.",
-    "Sales, CRM, Leadership",
-  ],
-  [
-    "Civil Engineer",
-    "Atelier",
-    "On-site",
-    "Bengaluru, India",
-    "Contract",
-    "Review construction drawings and work with site teams to deliver a public transit project.",
-    "AutoCAD, Site supervision, Civil engineering",
-  ],
-  [
-    "English Teacher",
-    "Format",
-    "On-site",
-    "Delhi, India",
-    "Part-time",
-    "Plan reading groups and writing workshops for middle school students. A teaching qualification is required.",
-    "Teaching, English, Lesson planning",
-  ],
-  [
-    "HR Recruiter",
-    "Object",
-    "Hybrid",
-    "Hyderabad, India",
-    "Full-time",
-    "Help hiring managers write job briefs, coordinate interviews and keep candidates informed.",
-    "Recruitment, Interviewing, Scheduling",
-  ],
-  [
-    "Design Intern",
-    "North",
-    "Remote",
-    "Worldwide",
-    "Internship",
-    "Prototype a new mobile onboarding flow and help test it with first-time customers.",
-    "Figma, Prototyping, Research",
-  ],
-];
-export const samples = examples.map(([title, company, mode, location, type, description, skills], n) => ({
-  id: `example-${n + 1}`,
-  source: "Example",
-  example: true,
-  cover: n + 1,
-  title,
-  company,
-  mode,
-  location,
-  type,
-  description,
-  skills,
-}));
 export const blank = (profile = {}, prefs = {}) => ({
   profile: { ...initialProfile, ...profile },
   prefs: { ...initialPrefs, ...prefs },
@@ -213,29 +247,107 @@ export const normalized = (s) =>
     .replace(/[^\p{L}\p{N}+#]+/gu, " ")
     .trim();
 const contains = (text, word) => normalized(text).includes(normalized(word));
-const hasWords = (text, query) =>
-  normalized(query)
-    .split(" ")
-    .every((w) => contains(text, w));
-export function matchingRole(job, role) {
-  return (
-    !trim(role) ||
-    parts(role).some((option) =>
-      hasWords([job.title, job.company, job.skills].filter(Boolean).join(" "), option),
-    )
+const mentionsSkill = (job, skill) =>
+  (" " + normalized([job.skills, job.description, job.title].join(" ")) + " ").includes(
+    " " + normalized(skill) + " ",
   );
+// Match locations employers commonly publish without a country name. Match
+// whole words so e.g. "India" never includes Indiana or Indianapolis.
+const cityName = (s) =>
+  normalized(s)
+    .replace(/\bbangalore\b/g, "bengaluru")
+    .replace(/\bgurgaon\b/g, "gurugram")
+    .replace(/\bbombay\b/g, "mumbai");
+const inIndia =
+  /\b(india|bengaluru|pune|gurugram|delhi|noida|chennai|mumbai|kolkata|ahmedabad|kochi|coimbatore|jaipur|indore|chandigarh|nagpur|lucknow|surat|bhubaneswar|vadodara|trivandrum|thiruvananthapuram|mysuru|mohali|maharashtra|karnataka|tamil nadu|telangana|haryana|uttar pradesh|kerala|gujarat)\b/;
+export function matchesLocation(place, query) {
+  const text = cityName(place);
+  const target = cityName(query);
+  if (!target) return false;
+  if (target === "india") {
+    if (inIndia.test(text)) return true;
+    return /\bhyderabad\b/.test(text) && !/\b(pakistan|sindh)\b/.test(text);
+  }
+  return (" " + text + " ").includes(" " + target + " ");
 }
-export function filterJob(job, q) {
+export const validMonth = (s) => /^20\d\d-(0[1-9]|1[0-2])$/.test(s);
+export const monthName = (s) =>
+  validMonth(s)
+    ? new Date(s + "-01T12:00:00").toLocaleDateString("en", { month: "short", year: "numeric" })
+    : "";
+export function searchFromUrl(prefs, search) {
+  const params = new URLSearchParams(search);
+  const next = { ...prefs };
+  if (params.has("type") && ["", ...jobTypes].includes(params.get("type"))) next.type = params.get("type");
+  if (arrangements.includes(params.get("mode"))) next.mode = params.get("mode");
+  if (validWindow(params.get("postedWithin"))) next.postedWithin = params.get("postedWithin");
+  if (params.has("location")) next.location = trim(params.get("location")).slice(0, 120);
+  if (params.has("role")) next.role = trim(params.get("role")).slice(0, 160);
+  if (validMonth(params.get("start"))) next.start = params.get("start");
+  if (/^20\d{2}$/.test(params.get("graduation"))) next.graduation = params.get("graduation");
+  return next;
+}
+// Compare title words, not arbitrary substrings, company names or skills.
+// Keep common variants close to their profession. Never guess a role from
+// experience, the employer's industry or a passing mention in the body.
+const titleTerms = (value) =>
+  normalized(value)
+    .replace(/\b(swe|sde)\b/g, "software engineer")
+    .replace(/\bsoftware (?:development )?developers?\b/g, "software engineer")
+    .replace(/\bsoftware development\b/g, "software engineer")
+    .replace(/\bengineer(?:ing|s)\b/g, "engineer")
+    .replace(/\b(internships?|interns)\b/g, "intern")
+    .replace(/\bfinancial\b/g, "finance")
+    .replace(/\bnurs(?:es|ing)\b/g, "nurse")
+    .replace(/\bteach(?:ers?|ing)\b/g, "teacher")
+    .replace(/\brecruit(?:ers?|ing|ment)\b/g, "recruiter")
+    .replace(/\bdesign(?:ers?|ing)\b/g, "design")
+    .replace(/\b(front|back) end\b/g, "$1end")
+    .replace(/\bfullstack\b/g, "full stack")
+    .replace(/\bartificial intelligence\b/g, "ai")
+    .replace(/\bmachine learning\b/g, "ml")
+    .replace(/\bhuman resources?\b/g, "hr");
+export function matchingRole(job, role) {
+  if (!trim(role)) return true;
+  const words = new Set(titleTerms(job.title).split(" "));
+  if (job.type === "Internship") words.add("intern");
+  return parts(role).some((option) => {
+    const terms = titleTerms(option);
+    return !!terms && terms.split(" ").every((word) => words.has(word));
+  });
+}
+export function filterJob(job, q, now = Date.now()) {
+  if (q.confirmedStart && q.start && job.startMonth !== q.start) return false;
+  if (q.graduation && job.requiredYear && q.graduation !== job.requiredYear) return false;
+  if (validWindow(q.postedWithin)) {
+    const age = now - new Date(job.posted).getTime();
+    if (!job.posted || !Number.isFinite(age) || age < 0 || age > Number(q.postedWithin) * 86400000)
+      return false;
+  }
   if (!matchingRole(job, q.role)) return false;
-  if (q.location && !parts(q.location).some((l) => contains(job.location, l))) return false;
+  if (q.location && !parts(q.location).some((l) => matchesLocation(job.location, l))) return false;
   if (q.company && !parts(q.company).some((c) => contains(job.company, c))) return false;
   if (q.mode && q.mode !== job.mode) return false;
   if (q.type && q.type !== job.type) return false;
-  if (q.minPay && !job.pay?.some((r) => r.annual && r.max >= Number(q.minPay) && r.currency === q.currency))
-    return false;
+  if (q.minPay) {
+    const period = q.payPeriod || "year";
+    if (
+      !job.pay?.some(
+        (r) =>
+          (r.period || (r.annual && "year")) === period &&
+          r.max >= Number(q.minPay) &&
+          r.currency === q.currency,
+      )
+    )
+      return false;
+  }
   if (
     q.terms &&
-    !parts(q.terms).every((t) => contains([job.title, job.description, job.skills].join(" "), t))
+    !parts(q.terms).every((t) =>
+      normalized(t).length <= 2
+        ? mentionsSkill(job, t)
+        : contains([job.title, job.description, job.skills].join(" "), t),
+    )
   )
     return false;
   return true;
@@ -243,10 +355,24 @@ export function filterJob(job, q) {
 export function fit(job, profile, q) {
   const yes = [],
     check = [];
+  if (q.start) {
+    if (job.startMonth === q.start) yes.push("The posting mentions a " + monthName(q.start) + " start.");
+    else if (job.startMonth)
+      check.push(
+        "Listed start is " + monthName(job.startMonth) + ". You prefer " + monthName(q.start) + ".",
+      );
+    else if (job.immediate) check.push("The employer asks for immediate availability.");
+    else check.push("Confirm a " + monthName(q.start) + " start with the employer.");
+  }
+  if (job.requiredYear && q.graduation && q.graduation !== job.requiredYear)
+    check.push(
+      "Your graduation year is " + q.graduation + ". The employer requires " + job.requiredYear + ".",
+    );
+  else if (job.eligibility) check.push(job.eligibility);
   if (trim(q.role))
     (matchingRole(job, q.role) ? yes : check).push(
       matchingRole(job, q.role)
-        ? "Matches a role or keyword in your search."
+        ? "The title matches a role in your search."
         : "This role is outside your usual search.",
     );
   if (q.location)
@@ -268,18 +394,14 @@ export function fit(job, profile, q) {
             : `Confirm the ${label} with the employer.`,
         );
     }
-  const skills = parts(profile.skills).filter((s) =>
-    (" " + normalized([job.skills, job.description, job.title].join(" ")) + " ").includes(
-      " " + normalized(s) + " ",
-    ),
-  );
+  const skills = parts(profile.skills).filter((s) => mentionsSkill(job, s));
   if (skills.length) yes.push(`Listed skills you have added: ${skills.join(", ")}.`);
   const missing = parts(job.skills).filter(
     (s) => !parts(profile.skills).some((p) => normalized(p) === normalized(s)),
   );
   if (missing.length) check.push(`Not yet in your profile: ${missing.join(", ")}.`);
-  if (q.minPay && !filterJob(job, { minPay: q.minPay, currency: q.currency }))
-    check.push(`Verify your minimum of ${q.currency} ${q.minPay} a year.`);
+  if (q.minPay && !filterJob(job, { minPay: q.minPay, currency: q.currency, payPeriod: q.payPeriod }))
+    check.push(`Verify your minimum of ${q.currency} ${q.minPay} per ${q.payPeriod || "year"}.`);
   if (q.terms && !filterJob(job, { terms: q.terms }))
     check.push("Some of your required keywords are missing from the listing.");
   return { yes, check };
@@ -312,7 +434,7 @@ export function applicationText(job, profile, inquiry = false) {
     ? `I’m interested in ${title || "working with your team"}. Are you hiring for any related positions now or in the next few months?`
     : `I’d like to apply for the ${title} position${company ? " at " + company : ""}.`;
   const highlights = parts(profile.skills)
-    .filter((s) => contains([job.skills, job.description, job.title].join(" "), s))
+    .filter((s) => mentionsSkill(job, s))
     .slice(0, 4);
   const skills = highlights.length ? `My experience includes ${highlights.join(", ")}.` : "";
   const end = inquiry
@@ -361,9 +483,19 @@ export function inbox(data) {
   return [...due, ...data.notices];
 }
 export const searchLabel = (q) =>
-  [q.role || "All roles", q.location, q.mode, q.type].filter(Boolean).join(" · ");
+  [
+    q.role || (q.type ? "" : "All roles"),
+    q.type,
+    q.location,
+    q.mode,
+    q.confirmedStart && q.start ? "Starts " + monthName(q.start) : monthName(q.start),
+    postingWindows[q.postedWithin],
+  ]
+    .filter(Boolean)
+    .join(" · ");
 export function portals(q) {
-  const role = encodeURIComponent(trim(q.role)),
+  const keywords = [q.role, q.type === "Internship" ? "internship" : ""].filter(Boolean).join(" ");
+  const role = encodeURIComponent(trim(keywords)),
     location = encodeURIComponent(trim(q.location));
   const slug = (v) => encodeURIComponent(trim(v).toLowerCase().replace(/\s+/g, "-"));
   const mode = { Remote: "2", Hybrid: "3", "On-site": "1" }[q.mode];
@@ -374,7 +506,7 @@ export function portals(q) {
     ],
     [
       "Naukri",
-      `https://www.naukri.com/${q.role ? slug(q.role) + "-" : ""}jobs${q.location ? "-in-" + slug(q.location) : ""}`,
+      `https://www.naukri.com/${keywords ? slug(keywords) + "-" : ""}jobs${q.location ? "-in-" + slug(q.location) : ""}`,
     ],
     ["Wellfound", `https://wellfound.com/jobs?query=${role}`],
   ];

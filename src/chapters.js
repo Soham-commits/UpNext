@@ -114,11 +114,7 @@ function introduce() {
     );
   });
   timeline.from(".app-nav__bar", { opacity: 0, duration: 0.36 }, 0.8);
-  timeline.from(
-    ".app-nav__logo span",
-    { opacity: 0, x: -12, duration: 0.7, ease: "back.out(1.7)" },
-    0.8,
-  );
+  timeline.from(".app-nav__logo span", { opacity: 0, x: -12, duration: 0.7, ease: "back.out(1.7)" }, 0.8);
   timeline.from(
     ".app-nav__links .app-nav__link, .app-nav__bar .app-nav__sign-in",
     {
@@ -175,10 +171,10 @@ function buildSteps(jump) {
 
 function buildChat() {
   const turns = [
-    ["Open the jobs I’ve saved.", "Here are the roles on your shortlist."],
-    ["Why does Orbit fit?", "You used React and SQL in your scheduling app. Orbit needs both."],
-    ["Draft a short introduction.", "Draft ready. I included your scheduling app project."],
-    ["Remind me to follow up.", "Added a reminder for next Friday."],
+    ["How do I compare two roles?", "Check the skills, location and start date in each posting."],
+    ["What if there’s no start date?", "Ask the hiring team when they’d like you to join."],
+    ["Help me open my cover letter.", "Start with a project that shows how you’d do this job."],
+    ["What should I ask in an interview?", "What would you want me to accomplish in the first month?"],
   ];
   const messages = find(".messages");
   const prompt = find(".prompt span");
@@ -237,8 +233,8 @@ export function setupChapters(jump) {
   const scheduleCopy = find(".export__text");
   const actions = [
     scheduleCopy.textContent,
-    "Draft an email for each saved role while your devices are off. Review it later.",
-    "Find new matches and draft an email for each one, even while your devices are off.",
+    "Search on a schedule and save new matches to your tracker.",
+    "Find matches and prepare application drafts for you to review.",
   ];
   const stepsAt = buildSteps(jump);
   const chatAt = buildChat();

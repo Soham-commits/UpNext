@@ -10,7 +10,6 @@ import {
   PenLine,
   ShieldCheck,
   LockKeyhole,
-  KeyRound,
 } from "lucide-preact";
 import {
   Button,
@@ -22,55 +21,28 @@ import {
   Upload,
   Field,
   ErrorText,
-  Modal,
 } from "./parts.jsx";
-import { api, profileError, githubData, fillGaps, cleanProfile } from "./client.js";
-import { initialPrefs, initialProfile, blank, samples, trim, normalized } from "./domain.js";
+import { Access } from "./access.jsx";
+import { profileError, githubData, fillGaps, cleanProfile } from "./client.js";
+import {
+  initialPrefs,
+  initialProfile,
+  blank,
+  searchFromUrl,
+  searchLabel,
+  trim,
+  normalized,
+  parts,
+} from "./domain.js";
+import { RolePoster, roles } from "./artwork.jsx";
 import "./setup.css";
-
-export function Access({ close, enter }) {
-  const [code, setCode] = useState(""),
-    [busy, setBusy] = useState(false),
-    [err, error] = useState("");
-  async function unlock(e) {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      enter(await api("login", { code }));
-    } catch (e) {
-      error(e.message);
-      setBusy(false);
-    }
-  }
-  return (
-    <Modal title="Open your workspace" close={close} locked={busy}>
-      <form class="stack" onSubmit={unlock}>
-        <p>Use the access code from Profile → Access & data on your other device.</p>
-        <Field
-          label="Access code"
-          icon={KeyRound}
-          autoComplete="off"
-          required
-          maxLength={80}
-          data-focus
-          value={code}
-          onValue={setCode}
-        />
-        <ErrorText>{err}</ErrorText>
-        <Button arrow type="submit" busy={busy}>
-          Open workspace
-        </Button>
-      </form>
-    </Modal>
-  );
-}
 
 function Gallery({ index, change, choose, chosen }) {
   const start = useRef();
-  const count = samples.length;
+  const count = roles.length;
   const step = (n) => change((index + count + n) % count);
   return (
-    <section class="art-board" aria-label="Explore example roles" aria-roledescription="carousel">
+    <section class="art-board" aria-label="Role search shortcuts" aria-roledescription="carousel">
       <div class="art-heading">
         <span>Explore roles</span>
         <span>
@@ -90,11 +62,11 @@ function Gallery({ index, change, choose, chosen }) {
         }}
         onPointerCancel={() => (start.current = null)}
       >
-        {samples.map((job, n) => {
+        {roles.map((role, n) => {
           const offset = ((n - index + 13) % 9) - 4;
           return (
-            <div class="art-cover" key={job.id} data-slot={offset} aria-hidden="true">
-              <img src={`/pictures/${job.cover}.webp`} alt="" draggable={false} />
+            <div class="art-cover" key={role} data-slot={offset} aria-hidden="true">
+              <RolePoster index={n} />
             </div>
           );
         })}
@@ -105,9 +77,10 @@ function Gallery({ index, change, choose, chosen }) {
           type="button"
           onClick={choose}
           class="art-select"
-          aria-label={"Use " + samples[index].title}
+          aria-pressed={chosen}
+          aria-label={"Use " + roles[index]}
         >
-          <span aria-live="polite">{samples[index].title}</span>
+          <span aria-live="polite">{roles[index]}</span>
           {chosen ? <Check /> : <ArrowDownLeft />}
         </button>
         <IconButton label="Next role" icon={ArrowRight} onClick={() => step(1)} />
@@ -135,10 +108,10 @@ function Steps({ step, move }) {
     </nav>
   );
 }
-export function Onboarding({ enter, destination }) {
+export function Onboarding({ enter, destination, browse, setupPrefs, legacy }) {
   const [step, setStep] = useState(0),
     [profile, setProfile] = useState(initialProfile),
-    [prefs, setPrefs] = useState(initialPrefs);
+    [prefs, setPrefs] = useState(() => setupPrefs || searchFromUrl(initialPrefs, location.search));
   const [index, change] = useState(0),
     [upload, select] = useState(null),
     [busy, working] = useState(false),
@@ -165,24 +138,8 @@ export function Onboarding({ enter, destination }) {
   function sync(q) {
     setPrefs(q);
     if (!trim(q.role)) return;
-    const idx = samples.findIndex((j) => normalized(j.title).includes(normalized(q.role)));
+    const idx = roles.findIndex((j) => normalized(j).includes(normalized(q.role)));
     if (idx >= 0) change(idx);
-  }
-  async function finish(skip = false) {
-    if (busy || reading) return;
-    error("");
-    working(true);
-    try {
-      const p = skip ? initialProfile : cleanProfile(profile);
-      const result = await api("start", {
-        data: blank(p, skip ? initialPrefs : prefs),
-        document: skip ? null : upload?.document,
-      });
-      open(result);
-    } catch (e) {
-      error(e.message);
-      working(false);
-    }
   }
   async function next(e) {
     e.preventDefault();
@@ -190,7 +147,7 @@ export function Onboarding({ enter, destination }) {
     if (step === 0) return move(1);
     const issue = profileError(profile);
     if (issue) return error(issue);
-    if (step === 2) return finish();
+    if (step === 2) return setAccess("start");
     let p = cleanProfile(profile);
     if (p.github) {
       working(true);
@@ -206,21 +163,27 @@ export function Onboarding({ enter, destination }) {
     setProfile(p);
     move(2);
   }
-  const poster = samples[index];
+  const poster = roles[index];
+  const selections = parts(prefs.role);
+  const chosen = selections.some((s) => normalized(s) === normalized(poster));
   return (
     <main class="setup">
       <header class="setup-header">
         <Logo />
         <div class="sign-actions">
-          <button type="button" class="access-link" onClick={() => setAccess(true)} disabled={busy}>
-            Open workspace <ArrowUpRight />
+          <button type="button" class="access-link" onClick={() => setAccess("login")} disabled={busy}>
+            Sign in <ArrowUpRight />
           </button>
-          <button type="button" class="skip" onClick={() => finish(true)} disabled={busy || reading}>
-            Skip setup <ArrowRight />
+          <button type="button" class="skip" onClick={() => browse(prefs)} disabled={busy || reading}>
+            Browse jobs <ArrowRight />
           </button>
         </div>
       </header>
-      <div class={"setup-grid step-" + step}>
+      <div
+        class={
+          "setup-grid step-" + step + (prefs.type === "Internship" || prefs.start ? " with-timing" : "")
+        }
+      >
         <div class="setup-form">
           <Steps step={step} move={move} />
           <form class="step-inner" key={step} onSubmit={next}>
@@ -243,7 +206,7 @@ export function Onboarding({ enter, destination }) {
               <p>
                 {
                   [
-                    "Tell us what you’re looking for. You can change it anytime.",
+                    "Separate roles with commas. We’ll only suggest matching titles.",
                     "Start with any of these. You’ll review the details next.",
                     "Check what we’ll use for your search. Every field is optional.",
                   ][step]
@@ -291,7 +254,8 @@ export function Onboarding({ enter, destination }) {
                   <span>
                     {prefs.role || "All roles"}
                     <small>
-                      {[prefs.location || "All locations", prefs.mode || "Any workplace"].join(" · ")}
+                      {searchLabel({ ...prefs, role: "" }).replace(/^All roles(?: · )?/, "") ||
+                        "All locations and job types"}
                     </small>
                   </span>
                   <PenLine />
@@ -353,13 +317,13 @@ export function Onboarding({ enter, destination }) {
                 </Button>
               )}
               <Button type="submit" disabled={reading} busy={busy} arrow>
-                {step === 2 ? "Open UpNext" : step === 1 ? "Review profile" : "Continue"}
+                {step === 2 ? "Continue to sign-in" : step === 1 ? "Review profile" : "Continue"}
               </Button>
             </div>
             {step === 0 ? (
               <p class="under-step">
                 <LockKeyhole />
-                No signup or AI key needed
+                Browse live jobs without signing up
               </p>
             ) : step === 1 ? (
               <button
@@ -378,7 +342,7 @@ export function Onboarding({ enter, destination }) {
             ) : (
               <p class="under-step">
                 <ShieldCheck />
-                Saved to your workspace on this server
+                Saved locally with your own sign-in
               </p>
             )}
           </form>
@@ -386,17 +350,30 @@ export function Onboarding({ enter, destination }) {
         <Gallery
           index={index}
           change={change}
-          chosen={prefs.role === poster.title}
+          chosen={chosen}
           choose={() => {
-            setPrefs({ ...prefs, role: poster.title });
+            const role = (
+              chosen
+                ? selections.filter((s) => normalized(s) !== normalized(poster))
+                : [...selections, poster]
+            ).join(", ");
+            if (role.length > 160) return error("Keep your role choices under 160 characters.");
+            setPrefs({ ...prefs, role });
+            error("");
             if (step === 0) document.querySelector(".setup-form input")?.focus({ preventScroll: true });
           }}
         />
       </div>
-      <button type="button" class="access-mobile" onClick={() => setAccess(true)}>
-        Open an existing workspace <ArrowUpRight />
-      </button>
-      {access && <Access close={() => setAccess(false)} enter={open} />}
+      {access && (
+        <Access
+          legacy={legacy}
+          initial={access}
+          close={() => setAccess(false)}
+          enter={open}
+          data={blank(access === "start" ? cleanProfile(profile) : initialProfile, prefs)}
+          file={access === "start" ? upload?.document : null}
+        />
+      )}
     </main>
   );
 }

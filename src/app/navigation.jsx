@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
   House,
+  LogOut,
   BriefcaseBusiness,
   Columns3,
   Bell,
@@ -20,16 +21,7 @@ import {
   Link2,
 } from "lucide-preact";
 import { Logo, IconButton, Button, Modal, useApp, OptionRow } from "./parts.jsx";
-import {
-  inbox,
-  initialPrefs,
-  initials,
-  matchingRole,
-  normalized,
-  webLink,
-  samples,
-  uniqueJobs,
-} from "./domain.js";
+import { inbox, initials, matchingRole, normalized, webLink, uniqueJobs } from "./domain.js";
 const mainItems = [
   ["home", "Home", House],
   ["jobs", "All jobs", BriefcaseBusiness],
@@ -70,12 +62,18 @@ function Links({ items, mobile = false, done }) {
   ));
 }
 function Side({ done }) {
-  const { data, startTour, startSearch } = useApp();
+  const { data, user, startTour, startSearch, open, saving } = useApp();
   const list = [
     ...data.searches.slice(0, 4),
-    { name: "Internships", query: { ...initialPrefs, type: "Internship" } },
-    { name: "Remote roles", query: { ...initialPrefs, mode: "Remote" } },
-  ];
+    (!data.prefs.type || data.prefs.type === "Internship") && {
+      name: "Internships",
+      query: { ...data.prefs, type: "Internship" },
+    },
+    (!data.prefs.mode || data.prefs.mode === "Remote") && {
+      name: "Remote roles",
+      query: { ...data.prefs, mode: "Remote" },
+    },
+  ].filter(Boolean);
   return (
     <>
       <div class="nav-group">
@@ -86,22 +84,24 @@ function Side({ done }) {
         <h3>Tools</h3>
         <Links items={tools} done={done} />
       </div>
-      <div class="nav-group">
-        <h3>Searches</h3>
-        {list.map((s) => (
-          <button
-            key={s.id || s.name}
-            class="nav-item"
-            onClick={() => {
-              done?.();
-              startSearch(s.query);
-            }}
-          >
-            <Search />
-            <span>{s.name}</span>
-          </button>
-        ))}
-      </div>
+      {list.length > 0 && (
+        <div class="nav-group">
+          <h3>Searches</h3>
+          {list.map((s) => (
+            <button
+              key={s.id || s.name}
+              class="nav-item"
+              onClick={() => {
+                done?.();
+                startSearch(s.query);
+              }}
+            >
+              <Search />
+              <span>{s.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div class="nav-group utility">
         <button
           class="nav-item"
@@ -117,6 +117,17 @@ function Side({ done }) {
           <Settings2 />
           Connections & AI
         </a>
+        <button
+          class="nav-item"
+          disabled={saving}
+          onClick={() => {
+            done?.();
+            open({ kind: "signout" });
+          }}
+        >
+          <LogOut />
+          <span>Sign out{user.username ? " · " + user.username : ""}</span>
+        </button>
         <a class="nav-item" href="/#home">
           <ArrowUpRight />
           UpNext website
@@ -204,22 +215,18 @@ export function Command() {
   const [value, type] = useState("");
   const term = normalized(value);
   const matches = (title) => !term || normalized(title).includes(term);
-  const jobs = uniqueJobs([...data.tracks.map((t) => t.job), ...(feed?.jobs || []), ...samples])
-    .filter((j) => term && matchingRole(j, value))
+  const jobs = uniqueJobs([...data.tracks.map((t) => t.job), ...(feed?.jobs || [])])
+    .filter((j) => term && (matchingRole(j, value) || matches(j.company)))
     .slice(0, 4);
   const choices = [
     ...(term && webLink(value)
       ? [[Link2, "Add this job link", () => open({ kind: "add", url: value })]]
       : []),
     ...(term && !["apply", "find jobs", "search jobs"].includes(term) && !webLink(value)
-      ? [[Search, `Search live jobs for “${value}”`, () => startSearch({ ...initialPrefs, role: value })]]
+      ? [[Search, `Search live jobs for “${value}”`, () => startSearch({ ...data.prefs, role: value })]]
       : []),
     ...(term === "apply" ? [[FileText, "Prepare a saved application", () => go("tracker")]] : []),
-    ...jobs.map((j) => [
-      BriefcaseBusiness,
-      j.title + " · " + j.company + (j.example ? " (example)" : ""),
-      () => openJob(j),
-    ]),
+    ...jobs.map((j) => [BriefcaseBusiness, j.title + " · " + j.company, () => openJob(j)]),
     [Search, term === "search jobs" ? "Search jobs" : "Find jobs", () => startSearch()],
     [Plus, "Add job by link", () => open({ kind: "add" })],
     [Compass, "Take a tour", startTour],
@@ -271,13 +278,13 @@ const guide = [
     "jobs",
     "job-search",
     "Find your next role",
-    "Use Filters to choose roles and locations. Tap a card for details, swipe left to pass or right to prepare a draft. Try it on Examples.",
+    "Tap a card for details. Swipe left to pass or right to prepare. Review answers in the live form and take control when you’re ready.",
   ],
   [
     "jobs",
     "add",
     "Bring a job with you",
-    "Paste a link from another site or add a role by hand. Open a job to check the fit, save it or prepare a draft.",
+    "Paste a supported job link. UpNext checks the employer’s board before you can save the role.",
   ],
   [
     "tracker",

@@ -308,7 +308,7 @@
   width: 42%;
   pointer-events: none;
 }
-.welcome-art img {
+.welcome-art .role-poster {
   position: absolute;
   top: 22%;
   width: 53%;
@@ -317,25 +317,25 @@
   transform: translateX(-50%) rotate(var(--angle));
   transition: 0.65s var(--ease);
 }
-.welcome-art img:nth-child(1) {
+.welcome-art .role-poster:nth-child(1) {
   left: 31%;
   top: 29%;
   --angle: -18deg;
 }
-.welcome-art img:nth-child(2) {
+.welcome-art .role-poster:nth-child(2) {
   left: 53%;
   top: 12%;
   --angle: 2deg;
 }
-.welcome-art img:nth-child(3) {
+.welcome-art .role-poster:nth-child(3) {
   left: 77%;
   top: 20%;
   --angle: 17deg;
 }
-.welcome:has(.btn:hover) .welcome-art img:nth-child(3) {
+.welcome:has(.btn:hover) .welcome-art .role-poster:nth-child(3) {
   transform: translate(-46%, -10px) rotate(21deg);
 }
-.welcome:has(.btn:hover) .welcome-art img:nth-child(1) {
+.welcome:has(.btn:hover) .welcome-art .role-poster:nth-child(1) {
   transform: translate(-55%, -6px) rotate(-22deg);
 }
 .welcome > .icon-btn {
@@ -615,6 +615,34 @@
   gap: 10px;
   color: var(--muted);
 }
+.board-progress > div {
+  display:grid;
+  width:min(100%, 320px);
+  gap:12px;
+  color:var(--muted);
+  font-size:14px;
+  font-variant-numeric:tabular-nums;
+}
+.board-progress .split{
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+}
+.board-progress .split > span:first-child { color:var(--ink); font-weight:550; }
+.board-progress progress{
+  width:100%;
+  accent-color:var(--ink);
+  border:none;
+  appearance:none;
+  background:var(--line);
+  overflow:hidden;
+  height:4px;
+  border-radius:6px;
+}
+.board-progress progress::-webkit-progress-bar {background:var(--line);}
+.board-progress progress::-webkit-progress-value {background:var(--ink);border-radius:6px;}
+.board-progress progress::-moz-progress-bar {background:var(--ink);}
+.compact-progress > div {width:100%;}
 .fact-list,
 .profile-list {
   margin: 0;
@@ -994,7 +1022,7 @@ dd {
   .welcome p {
     max-width: 27ch;
   }
-  .welcome-art img {
+  .welcome-art .role-poster {
     width: 62%;
     top: 28%;
   }
@@ -1050,7 +1078,7 @@ dd {
   .side-bar {
     padding-inline: 12px;
   }
-  .welcome-art img {
+  .welcome-art .role-poster {
     width: 49%;
   }
   .search-panel .btn {
@@ -1164,7 +1192,11 @@ dd {
     margin-bottom: 6px;
   }
   .toast {
-    bottom: calc(var(--bottom) + 12px);
+    bottom: calc(var(--bottom, 0px) + 12px);
+  }
+  .shell:has(.deck-stack) .toast {
+    bottom: auto;
+    top: calc(var(--top) + 9px);
   }
   .save-job,
   .job-card .save-job,
@@ -1338,18 +1370,18 @@ dd {
   .welcome-art {
     width: 40%;
   }
-  .welcome-art img {
+  .welcome-art .role-poster {
     width: 75%;
   }
-  .welcome-art img:nth-child(1) {
+  .welcome-art .role-poster:nth-child(1) {
     top: 41%;
     left: 29%;
   }
-  .welcome-art img:nth-child(2) {
+  .welcome-art .role-poster:nth-child(2) {
     top: 31%;
     left: 61%;
   }
-  .welcome-art img:nth-child(3) {
+  .welcome-art .role-poster:nth-child(3) {
     top: 32%;
     left: 93%;
   }
@@ -1515,11 +1547,11 @@ dd {
   }
 }
 @media (max-width: 360px) {
-  .top-actions .btn {
+  .shell:not(.guest) .top-actions .btn {
     width: 42px;
     padding: 0;
   }
-  .top-actions .btn > span {
+  .shell:not(.guest) .top-actions .btn > span {
     display: none;
   }
   .page-home .page-head {
@@ -1560,4 +1592,39 @@ dd {
 [data-role] > .answer-row,
 [data-role] > .helper {
   margin-top: 18px;
+}
+
+.shell.guest {
+  --side: 0px;
+  --bottom: env(safe-area-inset-bottom, 0px);
+}
+.guest-header {
+  padding-inline: var(--pad);
+  justify-content: space-between;
+}
+.guest-header .top-actions {
+  gap: clamp(12px, 2vw, 26px);
+}
+.guest-header .text-link {
+  min-height: 44px;
+}
+.guest .content-bound {
+  max-width: 1150px;
+}
+.listing-timing {
+  border-left: 2px solid var(--ink);
+  padding-left: 14px;
+  font-weight: 530;
+  display: grid;
+  gap: 4px;
+}
+.search-pair .field, .search-pair .control {
+  min-width: 0;
+}
+@media (max-width: 420px) {
+  .guest-header .btn, .guest-header .text-link {
+    font-size: 14px;
+  }
+  .guest-header .btn { padding-inline: 13px; }
+  .search-pair .field > span:first-child { font-size: 13px; }
 }

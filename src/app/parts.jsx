@@ -16,9 +16,21 @@ import {
   AlertCircle,
   Copy as CopyGlyph,
 } from "lucide-preact";
-import { arrangements, jobTypes, initialPrefs, boards } from "./domain.js";
+import {
+  arrangements,
+  jobTypes,
+  initialPrefs,
+  boards,
+  boardFromInput,
+  maxBoards,
+  normalized,
+  plural,
+  monthName,
+  postingWindows,
+  payPeriods,
+} from "./domain.js";
 import { readResume } from "./resume.js";
-import { copyText } from "./client.js";
+import { api, copyText, download, documentBlob } from "./client.js";
 
 export const Workspace = createContext(null);
 export const useApp = () => useContext(Workspace);
@@ -34,6 +46,18 @@ export function useJobEdits(kind, job, saved) {
     refresh((n) => n + 1);
   }
   return [edits.get(key) || saved, update, edits.has(key)];
+}
+export function useDownload() {
+  const { documents, toast } = useApp();
+  return async (id) => {
+    try {
+      const file = documents.find((doc) => doc.id === id);
+      if (!file) throw new Error("Choose a file from this profile.");
+      download(await documentBlob(id), file.name);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
 }
 export function Logo({ home = false }) {
   return (
@@ -414,13 +438,22 @@ export function Personal({ profile: p, set, extended = true }) {
     </>
   );
 }
-export function SearchFields({ value: q, set, short = false, advanced = false }) {
+function monthOptions(selected) {
+  const now = new Date();
+  const months = Array.from({ length: 24 }, (_, n) => {
+    const date = new Date(now.getFullYear(), now.getMonth() + n, 1);
+    return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0");
+  });
+  if (selected && !months.includes(selected)) months.unshift(selected);
+  return [["", "Any time"], ...months.map((m) => [m, monthName(m)])];
+}
+export function SearchFields({ value: q, set, short = false, advanced = false, within }) {
   const bind = (key) => ({ value: q[key], onValue: (v) => set({ ...q, [key]: v }) });
   return (
     <>
       <Field
         label="Role or keyword"
-        placeholder="e.g. Marketing manager"
+        placeholder="e.g. Software engineer, Marketing"
         maxLength={160}
         icon={Search}
         {...bind("role")}
@@ -432,17 +465,64 @@ export function SearchFields({ value: q, set, short = false, advanced = false })
         icon={MapPin}
         {...bind("location")}
       />
-      {short ? (
-        <Choices
-          options={[["", "Any"], ...arrangements]}
-          label="Where would you like to work?"
+      <div class="pair tight search-pair">
+        <Field
+          label="Workplace"
+          options={within?.mode ? [within.mode] : [["", "Any"], ...arrangements]}
           {...bind("mode")}
+          disabled={!!within?.mode}
         />
-      ) : (
-        <div class="pair">
-          <Field label="Workplace" options={[["", "Any"], ...arrangements]} {...bind("mode")} />
-          <Field label="Job type" options={[["", "Any"], ...jobTypes]} {...bind("type")} />
-        </div>
+        <Field
+          label="Job type"
+          options={within?.type ? [within.type] : [["", "Any"], ...jobTypes]}
+          {...bind("type")}
+          disabled={!!within?.type}
+        />
+      </div>
+      {(!short || q.type === "Internship" || q.start) && (
+        <>
+          <div class="pair tight search-pair">
+            <Field
+              label="Preferred start"
+              options={monthOptions(q.start)}
+              value={q.start}
+              disabled={within?.confirmedStart && !!within.start}
+              onValue={(start) => set({ ...q, start, confirmedStart: !!start && !!q.confirmedStart })}
+            />
+            <Field
+              label="Graduation year"
+              placeholder="Optional"
+              inputMode="numeric"
+              pattern="20[0-9]{2}"
+              disabled={!!within?.graduation}
+              maxLength={4}
+              {...bind("graduation")}
+            />
+          </div>
+          {!short && q.start && (
+            <CheckField
+              checked={!!q.confirmedStart}
+              disabled={within?.confirmedStart && !!within.start}
+              onChange={(confirmedStart) => set({ ...q, confirmedStart })}
+            >
+              Only show confirmed {monthName(q.start)} starts
+            </CheckField>
+          )}
+          {q.start && !q.confirmedStart && (
+            <p class="hint">Confirmed starts appear first. Other openings may need a date check.</p>
+          )}
+        </>
+      )}
+      {!short && (
+        <Field
+          label="Date posted"
+          options={
+            within?.postedWithin
+              ? Object.entries(postingWindows).filter(([n]) => Number(n) <= Number(within.postedWithin))
+              : [["", "Any time"], ...Object.entries(postingWindows)]
+          }
+          {...bind("postedWithin")}
+        />
       )}
       {advanced && <AdvancedFilters value={q} set={set} />}
     </>
@@ -465,81 +545,207 @@ export function AdvancedFilters({ value: q, set }) {
         maxLength={220}
         {...bind("terms")}
       />
-      <div class="pair">
+      <div class="pair tight search-pair">
+        <Field type="number" label="Minimum pay" min="0" step="any" placeholder="Any" {...bind("minPay")} />
         <Field
-          type="number"
-          label="Minimum annual pay"
-          min="0"
-          step="any"
-          placeholder="Any"
-          {...bind("minPay")}
-        />
-        <Field
-          label="Currency"
-          options={["INR", "USD", "EUR", "GBP", "CAD", "AUD"]}
-          {...bind("currency")}
+          label="Pay period"
+          options={Object.entries(payPeriods)}
+          value={q.payPeriod || "year"}
+          onValue={(payPeriod) => set({ ...q, payPeriod })}
         />
       </div>
-      <p class="hint">
-        Only annual ranges in this currency count. The top of the range must meet your minimum.
-      </p>
+      {q.minPay && (
+        <>
+          <Field
+            label="Currency"
+            options={["INR", "USD", "EUR", "GBP", "CAD", "AUD"]}
+            {...bind("currency")}
+          />
+          <p class="hint">
+            Only published ranges in this currency and pay period count. The top of the range must meet your
+            minimum.
+          </p>
+        </>
+      )}
     </>
   );
 }
-export function Sources({ value: q, set }) {
+export function BoardProgress({ progress, small = false }) {
+  const { completed = 0, total, failed = 0 } = progress || {};
+  return (
+    <div class={"board-progress" + (small ? " compact-progress" : " loading")}>
+      <div>
+        <div class="split">
+          <span>{total && completed === total ? "Matching roles" : "Checking company boards"}</span>
+          {total ? (
+            <span aria-hidden="true">
+              {completed} / {total}
+            </span>
+          ) : (
+            <LoaderCircle class="spin" />
+          )}
+        </div>
+        {total > 0 && <progress aria-label="Company boards checked" value={completed} max={total} />}
+        {failed > 0 && <small>{plural(failed, "board")} unavailable</small>}
+      </div>
+    </div>
+  );
+}
+
+export function Sources({ value: q, set, allowed }) {
   const selected = q.sources || initialPrefs.sources;
-  const [custom, show] = useState(selected.some((s) => !boards[s]));
-  const extra = selected.filter((s) => !boards[s]);
+  const [custom, edit] = useState(false);
+  const [added, update] = useState(() => selected.filter((s) => !Object.hasOwn(boards, s)));
+  const [term, search] = useState("");
+  const [note, info] = useState("");
+  const available = allowed || [...new Set([...initialPrefs.sources, ...added, ...selected])];
+  const visible = available.filter((key) =>
+    normalized([boards[key], key.includes(":") ? key : "greenhouse:" + key].join(" ")).includes(
+      normalized(term),
+    ),
+  );
+  const filtered = visible.length !== available.length;
+  const choose = (sources) => set({ ...q, sources: [...new Set(sources)] });
   return (
     <div class="stack compact">
       <fieldset class="sources">
         <legend>Company job boards</legend>
-        <div>
-          {Object.entries(boards).map(([key, title]) => (
-            <CheckField
-              key={key}
-              checked={selected.includes(key)}
-              onChange={(on) =>
-                set({ ...q, sources: on ? [...selected, key] : selected.filter((s) => s !== key) })
-              }
-            >
-              {title}
-            </CheckField>
-          ))}
-        </div>
+        {available.length > 7 && (
+          <Field
+            label="Find a company or platform"
+            info={selected.length + " selected"}
+            placeholder="e.g. Paytm or Lever"
+            icon={Search}
+            type="search"
+            value={term}
+            onValue={search}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.preventDefault();
+            }}
+          />
+        )}
+        <section class="board-actions">
+          <button
+            type="button"
+            class="text-link"
+            disabled={!visible.length}
+            onClick={() => choose([...selected, ...visible])}
+          >
+            {filtered ? "Select matches" : "Select all"}
+          </button>
+          <button
+            type="button"
+            class="text-link"
+            disabled={!visible.length}
+            onClick={() => choose(selected.filter((key) => !visible.includes(key)))}
+          >
+            {filtered ? "Clear matches" : "Deselect all"}
+          </button>
+        </section>
+        {visible.length ? (
+          <div class="board-list">
+            {visible.map((key) => (
+              <CheckField
+                key={key}
+                checked={selected.includes(key)}
+                onChange={(on) => choose(on ? [...selected, key] : selected.filter((s) => s !== key))}
+              >
+                {boards[key] || key}
+              </CheckField>
+            ))}
+          </div>
+        ) : (
+          <p class="hint">No matching company boards.</p>
+        )}
       </fieldset>
-      {custom ? (
-        <CustomBoards q={q} set={set} extra={extra} />
-      ) : (
-        <button type="button" class="text-link" onClick={() => show(true)}>
-          Add a Greenhouse or Lever board <ArrowUpRight />
+      {!allowed && (
+        <button type="button" class="text-link" onClick={() => edit(true)}>
+          Add another board <ArrowUpRight />
         </button>
+      )}
+      {note && (
+        <p class="hint" role="status">
+          {note}
+        </p>
+      )}
+      {custom && (
+        <AddBoard
+          close={() => edit(false)}
+          selected={selected}
+          add={({ key, total }) => {
+            update((prev) => [...new Set([...prev, key])]);
+            choose([...selected, key]);
+            search("");
+            edit(false);
+            info(
+              (boards[key] || key) +
+                " · " +
+                plural(total, "public opening") +
+                ". Save preferences to keep this board.",
+            );
+          }}
+        />
       )}
     </div>
   );
 }
-function CustomBoards({ q, set, extra }) {
-  const [text, edit] = useState(extra.join(", "));
+
+function AddBoard({ selected, close, add }) {
+  const [text, edit] = useState("");
+  const [error, fail] = useState("");
+  const [checking, busy] = useState(false);
+  async function verify() {
+    if (checking) return;
+    const key = boardFromInput(text);
+    if (!key) return fail("Use a supported careers page, job link or board ID.");
+    if (selected.includes(key)) return fail("This board is already selected.");
+    if (selected.length >= maxBoards)
+      return fail("Choose up to " + maxBoards + " boards. Deselect one first.");
+    busy(true);
+    try {
+      const result = await api("board", { key });
+      add({ key, total: result.total });
+    } catch (e) {
+      fail(e.message);
+    } finally {
+      busy(false);
+    }
+  }
   return (
-    <Field
-      label="Additional boards"
-      placeholder="greenhouse:company, lever:company"
-      maxLength={200}
-      value={text}
-      onValue={(v) => {
-        edit(v);
-        set({
-          ...q,
-          sources: [
-            ...q.sources.filter((s) => boards[s]),
-            ...v
-              .toLowerCase()
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean),
-          ],
-        });
-      }}
-    />
+    <Modal title="Add a company board" close={close} locked={checking}>
+      <div class="stack">
+        <p class="hint">
+          Paste a careers link from Greenhouse, Lever, Ashby, Workable, SmartRecruiters or Recruitee.
+        </p>
+        <Field
+          label="Board link or ID"
+          placeholder="https://jobs.lever.co/company"
+          data-focus
+          icon={Link2}
+          value={text}
+          disabled={checking}
+          maxLength={1400}
+          onValue={(v) => {
+            edit(v);
+            fail("");
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              verify();
+            }
+          }}
+        />
+        <ErrorText>{error}</ErrorText>
+        <div class="actions">
+          <Button kind="outline" onClick={close} disabled={checking}>
+            Cancel
+          </Button>
+          <Button arrow onClick={verify} disabled={!text.trim()} busy={checking}>
+            Check and add
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }

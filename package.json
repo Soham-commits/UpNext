@@ -1,6 +1,6 @@
 {
   "name": "upnext",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,8 +8,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server/start.js",
+    "local": "npm run build && node server/start.js --open",
+    "package:local": "npm run build && node scripts/package-local.js",
+    "test:package": "npm run package:local && node --test tests/package.local.js",
     "test": "node --test tests/*.test.js",
-    "test:e2e": "npm run build && node --test tests/*.e2e.js"
+    "test:live": "npm run build && node tests/boards.live.js",
+    "test:e2e": "npm run build && node --test --test-concurrency=1 tests/*.e2e.js"
   },
   "engines": {
     "node": ">=22.13"
@@ -22,11 +26,11 @@
     "lucide-preact": "1.91.0",
     "nodemailer": "10.6.7",
     "pdfjs-dist": "6.5.438",
+    "playwright-core": "1.66.0",
     "preact": "11.3.0",
     "three": "0.186.0"
   },
   "devDependencies": {
-    "playwright-core": "1.66.0",
     "vite": "8.4.2"
   }
 }

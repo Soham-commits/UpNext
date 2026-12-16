@@ -13,59 +13,6 @@ export function select(group, index) {
   }
 }
 
-function setupDialogs(scroll) {
-  const preview = find("#preview");
-  const tour = find(".tour");
-  const image = preview.querySelector("img");
-  const phone = preview.querySelector("source");
-  const slides = [
-    ["library", "matches", "Job matches in software engineering, marketing, finance and nursing"],
-    ["editor", "job", "A remote software engineer role at Orbit Studio"],
-    ["draft", "draft", "A draft application for Orbit Studio’s software engineer role with a résumé attached"],
-    ["tracker", "tracker", "Applications at different stages, from a saved role to an offer"],
-  ];
-  function slide(i) {
-    select(tour, i);
-    const [device, desktop, description] = slides[i];
-    phone.srcset = "/devices/screen-" + device + ".webp";
-    image.src = "/preview/" + desktop + ".webp";
-    image.alt = description;
-  }
-  Array.from(tour.children).forEach((button, i) => (button.onclick = () => slide(i)));
-  function show(dialog) {
-    scroll?.stop();
-    dialog.showModal();
-    if (!reduced)
-      gsap.fromTo(
-        dialog,
-        { opacity: 0, y: 16, scale: 0.98 },
-        { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: "power3.out" },
-      );
-  }
-  preview.addEventListener("keydown", (event) => {
-    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-    const current = Array.from(tour.children).findIndex(
-      (button) => button.getAttribute("aria-pressed") === "true",
-    );
-    const next = (current + (event.key === "ArrowRight" ? 1 : -1) + slides.length) % slides.length;
-    slide(next);
-    tour.children[next].focus();
-  });
-  const showPreview = () => {
-    slide(0);
-    show(preview);
-  };
-  for (const button of all("[data-preview]")) button.onclick = showPreview;
-  preview.querySelector(".close").onclick = () => preview.close();
-  preview.onclose = () => scroll?.start();
-  preview.onclick = (event) => {
-    if (event.target !== preview) return;
-    const { left, right, top, bottom } = preview.getBoundingClientRect();
-    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom)
-      preview.close();
-  };
-}
-
 function rollLink(link) {
   const label = link.textContent;
   link.setAttribute("aria-label", label);
@@ -104,7 +51,7 @@ function setupNav(scroll) {
     menu.hidden = shade.hidden = !open;
     for (const element of background) element.inert = open;
     if (!open) {
-      if (!find("dialog[open]")) scroll?.start();
+      scroll?.start();
       return;
     }
     menu.scrollTop = 0;
@@ -140,7 +87,7 @@ function setupNav(scroll) {
         0.3,
       )
       .fromTo(
-        menu.querySelector("button"),
+        menu.querySelector(".pill"),
         { opacity: 0, y: 15 },
         { opacity: 1, y: 0, duration: 0.7, ease: "power3.out", clearProps: "transform" },
         0.34,
@@ -221,6 +168,5 @@ function setupRuler(scroll) {
 
 export function initUI(scroll) {
   setupNav(scroll);
-  setupDialogs(scroll);
   setupRuler(scroll);
 }

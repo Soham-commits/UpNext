@@ -1,7 +1,7 @@
+import { samples } from "./fixtures.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  samples,
   blank,
   fit,
   filterJob,
@@ -133,7 +133,7 @@ test("public board adapters handle incomplete, duplicate and unreadable listings
     title: "Marketing Intern",
     id: 71,
     location: { name: "London (Hybrid)" },
-    absolute_url: "https://example.com/job",
+    absolute_url: "https://job-boards.greenhouse.io/stripe/jobs/71",
     content: "<p>Testing a campaign.</p>",
   };
   const read = async (url) => {
@@ -150,7 +150,7 @@ test("public board adapters handle incomplete, duplicate and unreadable listings
   await assert.rejects(() => findJobs({ sources: ["airbnb"] }, read), /No selected board/);
   const detail = await details("greenhouse:example", "71", async (url) => {
     assert.equal(url, "https://boards-api.greenhouse.io/v1/boards/example/jobs/71?pay_transparency=true");
-    return job;
+    return { ...job, absolute_url: "https://job-boards.greenhouse.io/example/jobs/71" };
   });
   assert.equal(detail.description, "Testing a campaign.");
   await assert.rejects(() => details("stripe", "../../", read), /valid listing/);
@@ -172,7 +172,7 @@ test("advanced searches request descriptions and match explicit annual ranges, w
     title: "Account manager",
     id: 1,
     location: { name: "France" },
-    absolute_url: "https://example.org/position",
+    absolute_url: "https://job-boards.greenhouse.io/airbnb/jobs/1",
     content: "<p>Manage retail campaigns.</p>",
     metadata: [
       { name: "Workplace Type", value: "Hybrid" },
@@ -199,7 +199,7 @@ test("advanced searches request descriptions and match explicit annual ranges, w
         {
           ...job,
           id: 2,
-          absolute_url: "https://example.org/expired",
+          absolute_url: "https://job-boards.greenhouse.io/airbnb/jobs/2",
           application_deadline: "2020-01-02T12:00:00Z",
         },
       ],
@@ -221,7 +221,7 @@ test("results past the first page are reachable without duplicates", async () =>
     jobs: Array.from({ length: 68 }, (_, i) => ({
       title: "Teacher",
       id: i,
-      absolute_url: "https://example.org/job/" + i,
+      absolute_url: "https://job-boards.greenhouse.io/edmentum/jobs/" + i,
     })),
   });
   const first = await findJobs({ sources: ["edmentum"] }, read);
@@ -229,4 +229,16 @@ test("results past the first page are reachable without duplicates", async () =>
   assert.equal(first.total, 68);
   assert.equal(next.jobs.length, 8);
   assert.equal(uniqueJobs([...first.jobs, ...next.jobs]).length, 68);
+});
+
+test("student projects and employment history are retained, and year ranges are not phone numbers", () => {
+  const fields = extract(
+    "Jordan Lee\nEducation\n2023 - 2027\nAcademic projects\nRead sensor data with Python\nExperience\nVolunteer coordinator",
+  );
+  assert.equal(fields.phone, undefined);
+  assert.equal(fields.experience, "Read sensor data with Python\nVolunteer coordinator");
+  assert.doesNotMatch(
+    applicationText({ title: "Paid internship", company: "Operations" }, { skills: "AI" }).body,
+    /My experience includes AI/,
+  );
 });

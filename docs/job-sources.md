@@ -1,0 +1,43 @@
+# Where openings come from
+
+UpNext searches public company boards through six providers. Each result keeps the employer’s listing ID, source and original link. Cover images are illustrations. The employer supplies the posting.
+
+| Provider | What UpNext reads | Application route |
+| --- | --- | --- |
+| [Greenhouse](https://developers.greenhouse.io/job-board.html) | Public board index and job details | Live form on supported Greenhouse-hosted pages and matching embedded applications. Other company pages open separately. |
+| [Lever](https://github.com/lever/postings-api) | Published postings and application links | Live form on supported Lever pages |
+| [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) | Listed jobs from the public posting feed | Live form on supported Ashby pages |
+| [Workable](https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page) | Published vacancies from each company’s public widget | Live form on supported Workable pages |
+| [SmartRecruiters](https://developers.smartrecruiters.com/reference/v1listpostings) | Pages of public postings and individual descriptions | Employer site |
+| [Recruitee](https://docs.recruitee.com/reference/offers) | Published offers with company-specific links | Live form when the published offer includes its standard application page |
+
+## Choose what you see
+
+1. Set titles in **Profile → Job preferences**. Use commas for alternatives, such as `Software engineer, Data analyst`. Leave the field empty to explore across professions. Matching uses title words and common variants such as SWE and SDE. Use **Companies, keywords & pay** for additional words in a description.
+2. Choose your location, job type and boards. Use **Add another board** to check a supported company careers URL or an ID like `lever:paytm`. Save preferences. Use **Add job** for one supported posting instead.
+3. Narrow results in **All jobs**. Saved searches and routines also search within your profile. Clearing extra filters returns to your preferences. Change those preferences to widen the search. You can still save an individual verified posting directly.
+4. A preferred start month puts stated matches first. Choose **Only show confirmed starts** to hide missing or different months. A graduation year excludes explicit single-year conflicts. Always check the eligibility wording. Pay filters use stated ranges in the same currency and time period. A publication date filter excludes undated results.
+
+## Freshness and coverage
+
+The progress bar counts completed board checks. UpNext removes duplicates, unlisted records, identifiable test posts and known expirations. A withdrawn detail page suppresses the posting for a cache cycle. Your historical applications stay in the tracker. If no board responds, you get a retry. If only some fail, you see which ones.
+
+The local SQLite cache reuses public records for up to 15 minutes. **Refresh** can recheck a board after one minute. A check may use that cache. The live browser checks the posting again before opening it. An employer can still close a job or leave an outdated post online. A public feed alone cannot establish that every listing is legitimate or still hiring.
+
+Each profile can select up to 100 boards. SmartRecruiters indexes are limited to 1,500 records per board. For description, workplace or date matching, UpNext checks up to 12 matching details per SmartRecruiters board and flags partial coverage. Open individual roles for the complete description.
+
+Large aggregators also receive employer feeds. [Indeed’s partner guide](https://docs.indeed.com/job-sync-xml) and [LinkedIn’s feed documentation](https://learn.microsoft.com/en-us/linkedin/talent/job-postings/xml-feeds?view=li-lts-2025-04) describe sending jobs to those services. UpNext reads the company feeds listed above. LinkedIn, Naukri and Wellfound are external search shortcuts. The app doesn’t claim access to their complete listings.
+
+## Apply with a live view
+
+![A live Greenhouse application in UpNext on a laptop and a phone](images/live-application.jpg)
+
+The interaction follows the [Dots browser handoff](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot). UpNext uses a separate browser on your computer. No OpenAI account or AI key is required.
+
+1. Choose **Apply** or swipe right. Sign in to your local profile if asked. The tracker moves to **Preparing**. On a supported job, UpNext opens a temporary Chrome or Edge window and shows its current view alongside the fields it can read.
+2. Check the employer and the proposed answers. Deselect anything you want to keep private. Confirm **Fill selected answers** to share those values one field at a time. You can pause. Attaching a résumé requires separate approval. The site can save an answer or file as soon as you share it.
+3. Use **Take control** to edit individual fields. For sign-in, verification or a custom question, open the same browser window when offered. Enter credentials only on the employer’s site. Use **Return control** when you are done. The in-app view pauses during this handoff.
+4. Review every field and any consent terms. When UpNext can identify a single supported submit button, **Review submission** lets you inspect the form and confirm one click. Otherwise, finish directly on the portal. If a submission result is unclear, check the portal or your inbox before trying again. UpNext blocks automatic retries of a confirmed click, including after restart.
+5. Select **I’ve submitted it** only after the employer confirms receipt. The tracker never infers a successful submission from a click.
+
+Keep the application page open. Closing the form, navigating away, signing out or leaving a form idle for 15 minutes can close the temporary browser. Portal edits may be lost. A separate employer link starts a different session. Saved UpNext drafts and tracker notes stay in your profile.

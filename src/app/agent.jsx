@@ -1,0 +1,668 @@
+import { useEffect, useRef, useState } from "preact/hooks";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  CircleCheck,
+  Expand,
+  FileUp,
+  Globe,
+  Hand,
+  LoaderCircle,
+  MonitorUp,
+  Pause,
+  PenLine,
+  Play,
+  RefreshCw,
+  X,
+} from "lucide-preact";
+import { Button, IconButton, Modal, Field, ErrorText, CheckField, useApp } from "./parts.jsx";
+import { api } from "./client.js";
+import { plural } from "./domain.js";
+import "./agent.css";
+
+const pending = (view) => ["starting", "checking", "opening"].includes(view?.phase);
+
+// A live session belongs only to this mounted role and this signed-in tab.
+// No frame, transfer token, or copy of a portal answer goes into localStorage.
+function usePortal(jobId, autoOpen) {
+  const [view, show] = useState(null);
+  const [error, fail] = useState("");
+  const [working, busy] = useState(false);
+  const state = useRef({ closed: false, active: null, reading: null, writing: false, sequence: 0 });
+  const s = state.current;
+  const update = (data) => {
+    if (s.closed) return;
+    s.active = data;
+    show(data);
+  };
+  const discard = (token) => {
+    if (token) api("agent/stop", { token }, { keepalive: true }).catch(() => {});
+  };
+  function stop() {
+    s.sequence++;
+    discard(s.active?.token);
+    s.active = null;
+    if (!s.closed) {
+      show(null);
+      busy(false);
+      fail("");
+    }
+  }
+  async function start() {
+    if (s.writing || pending(s.active)) return;
+    stop();
+    const seq = s.sequence;
+    update({ phase: "starting" });
+    try {
+      const data = await api("agent/start", { jobId, compact: innerWidth < 780 });
+      if (s.closed || seq !== s.sequence) return discard(data.token);
+      update(data);
+    } catch (e) {
+      if (!s.closed && seq === s.sequence) update({ phase: "failed", message: e.message });
+    }
+  }
+  function problem(e) {
+    if (s.closed) return;
+    if (e.status === 410) update({ phase: "failed", message: e.message });
+    else if (e.name !== "AbortError") fail(e.message);
+  }
+  async function refresh() {
+    if (!s.active?.token || s.closed || s.writing || s.reading) return;
+    const seq = s.sequence;
+    s.reading = api("agent/status", { token: s.active.token })
+      .then((result) => {
+        if (s.sequence === seq && !s.closed) update(result);
+      })
+      .catch((e) => {
+        if (s.sequence === seq) problem(e);
+      })
+      .finally(() => {
+        s.reading = null;
+      });
+    return s.reading;
+  }
+  async function action(action, body = {}) {
+    if (s.closed || s.writing || !s.active?.token) return;
+    const seq = s.sequence;
+    s.writing = true;
+    busy(true);
+    fail("");
+    try {
+      if (s.reading) await s.reading;
+      if (s.closed || seq !== s.sequence || !s.active?.token) return;
+      const result = await api("agent/action", {
+        token: s.active.token,
+        revision: s.active.revision,
+        ...body,
+        action,
+      });
+      if (s.closed || seq !== s.sequence) return;
+      update(result);
+      return result;
+    } catch (e) {
+      if (seq === s.sequence) problem(e);
+    } finally {
+      s.writing = false;
+      if (!s.closed) busy(false);
+    }
+  }
+  useEffect(() => {
+    s.closed = false;
+    if (autoOpen) start();
+    const leave = () => stop();
+    addEventListener("pagehide", leave);
+    return () => {
+      s.closed = true;
+      stop();
+      removeEventListener("pagehide", leave);
+    };
+  }, []);
+  useEffect(() => {
+    if (!view?.token || ["native", "failed"].includes(view.phase)) return;
+    const reload = () => {
+      if (!document.hidden && !document.querySelector("dialog[open]")) refresh();
+    };
+    const timer = setInterval(reload, pending(view) ? 420 : view.phase === "submitted" ? 1500 : 2800);
+    document.addEventListener("visibilitychange", reload);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", reload);
+    };
+  }, [view?.token, view?.phase]);
+  return {
+    view,
+    working,
+    action,
+    start,
+    stop,
+    error,
+    refresh: () => {
+      fail("");
+      return refresh();
+    },
+  };
+}
+
+function PortalView({ view, action, locked, large = false, expand }) {
+  return (
+    <div class="portal-view">
+      <div class="portal-toolbar">
+        <span>
+          <Globe /> {view.origin}
+        </span>
+        <IconButton
+          label="Scroll form up"
+          icon={ArrowUp}
+          disabled={locked}
+          onClick={() => action("scroll", { direction: -1 })}
+        />
+        <IconButton
+          label="Scroll form down"
+          icon={ArrowDown}
+          disabled={locked}
+          onClick={() => action("scroll", { direction: 1 })}
+        />
+        {!large && <IconButton label="Enlarge live form" icon={Expand} onClick={expand} />}
+      </div>
+      <div class="portal-window">
+        <img src={view.image} alt={"Current employer form on " + view.origin} draggable={false} />
+      </div>
+    </div>
+  );
+}
+
+function AnswerEditor({ field, documents, draft, working, save, close, error }) {
+  const file = field.type === "file";
+  const [value, change] = useState(
+    file ? draft?.doc || documents[0]?.id || "" : field.current || field.suggested?.value || "",
+  );
+  const choice = field.type === "radio" || field.type === "checkbox";
+  const letter = field.type === "textarea" && /cover letter|additional information/i.test(field.label);
+  return (
+    <Modal title={file ? "Attach résumé" : "Your answer"} close={close} locked={working}>
+      <form
+        class="stack"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const ok = await save(file ? "attach" : "edit", {
+            field: field.id,
+            previous: field.current,
+            confirm: true,
+            ...(file ? { document: value } : { value: choice ? !!value : value }),
+          });
+          if (ok) close();
+        }}
+      >
+        {file ? (
+          <Field
+            label="Select a résumé"
+            value={value}
+            required
+            options={[["", "Choose a document"], ...documents.map((d) => [d.id, d.name])]}
+            onValue={change}
+          />
+        ) : choice ? (
+          <CheckField checked={!!value} onChange={change}>
+            {field.label}
+          </CheckField>
+        ) : (
+          <Field
+            label={field.label}
+            data-focus
+            value={value}
+            onValue={change}
+            maxLength={field.limit}
+            as={field.type === "textarea" ? "textarea" : "input"}
+            rows={field.type === "textarea" ? 6 : undefined}
+            type={["email", "url", "number", "tel"].includes(field.type) ? field.type : "text"}
+            options={
+              field.options && [["", "Select an answer"], ...field.options.map((o) => [o.value, o.label])]
+            }
+          />
+        )}
+        {letter && draft?.body && (
+          <button type="button" class="text-link" onClick={() => change(draft.body)}>
+            Use saved cover letter
+          </button>
+        )}
+        <p class="hint">The employer’s portal may save this {file ? "document" : "answer"} immediately.</p>
+        <ErrorText>{error}</ErrorText>
+        <Button
+          type="submit"
+          busy={working}
+          disabled={
+            file ? !value : choice ? !!value === !!field.current : value === field.current || !value
+          }
+        >
+          {file ? "Share this résumé" : "Update form"}
+        </Button>
+      </form>
+    </Modal>
+  );
+}
+
+function FormRows({ fields, manual, locked, active, skipped, toggle, edit, focus, haveFiles }) {
+  const list = useRef(null);
+  useEffect(() => {
+    if (!active) return;
+    const node = list.current?.querySelector(".filling");
+    if (node)
+      list.current.scrollTop += node.getBoundingClientRect().top - list.current.getBoundingClientRect().top;
+  }, [active]);
+  return (
+    <div class="portal-fields" ref={list} role="group" aria-label="Fields on the employer form">
+      {fields.map((f) => {
+        const file = f.type === "file";
+        const ready = !!f.suggested && !manual;
+        const current = ["checkbox", "radio"].includes(f.type)
+          ? f.filled
+            ? "Selected"
+            : "Not selected"
+          : f.options?.find((o) => o.value === f.current)?.label || f.current;
+        const label = f.label + (f.required ? " *" : "");
+        const subtitle =
+          current ||
+          (ready && f.suggested.value) ||
+          (file ? (haveFiles ? "Choose a résumé" : "Add a résumé below") : "Your answer");
+        const content = (
+          <span class="portal-answer">
+            <strong title={label}>{label}</strong>
+            <small title={subtitle}>{subtitle}</small>
+            {ready && f.suggested.source === "Approved answer" && <small>Approved answer</small>}
+          </span>
+        );
+        const checked = !skipped.includes(f.id);
+        return (
+          <div class={"portal-row" + (active === f.id ? " filling" : "")} key={f.id}>
+            {ready ? (
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={locked}
+                  checked={checked}
+                  aria-label={"Share " + f.label}
+                  onChange={() => toggle(f.id)}
+                />
+                {content}
+              </label>
+            ) : (
+              <button
+                type="button"
+                class="portal-choice"
+                disabled={locked || (file && (f.filled || !haveFiles))}
+                onClick={() => edit(f)}
+              >
+                {f.filled ? <CircleCheck class="field-done" /> : file ? <FileUp /> : <PenLine />}
+                {content}
+                {(!file || !f.filled) && <ChevronRight />}
+              </button>
+            )}
+            {ready && (
+              <IconButton
+                label={"Locate " + f.label}
+                icon={ChevronRight}
+                disabled={locked}
+                onClick={() => focus(f)}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function LiveApplication({ job, item, autoOpen }) {
+  const { documents } = useApp();
+  const { view, working, error, refresh, action, start, stop } = usePortal(job.id, autoOpen);
+  const [dialog, modal] = useState("");
+  const [skipped, omit] = useState([]);
+  const [filling, progress] = useState(null);
+  const [note, report] = useState("");
+  const pause = useRef(false),
+    panel = useRef(null);
+  const fields = view?.fields || [];
+  const manual = view?.phase === "manual";
+  const submitted = view?.phase === "submitted";
+  const preparing = pending(view);
+  const approved = fields.filter((f) => f.suggested && !skipped.includes(f.id));
+  const locked = working || !!filling;
+  const filled = fields.filter((f) => f.confirmed).length;
+  const canEdit = fields.length > 0;
+  const interactive = !!view?.image && !submitted && canEdit;
+  const close = () => modal("");
+  useEffect(
+    () => () => {
+      pause.current = true;
+    },
+    [],
+  );
+  useEffect(() => {
+    const el = panel.current;
+    if (!el || !view?.image || document.activeElement?.closest(".detail-columns")) return;
+    const box = el.getBoundingClientRect();
+    if (box.top > 0 && (box.bottom > innerHeight - 24 || matchMedia("(max-width:779px)").matches))
+      el.scrollIntoView({ block: "start" });
+  }, [!!view?.image]);
+  async function fill() {
+    pause.current = false;
+    report("");
+    let done = 0;
+    for (const f of approved) {
+      if (document.hidden) pause.current = true;
+      if (pause.current) break;
+      progress({ id: f.id, name: f.label, step: done + 1, total: approved.length });
+      const latest = await action("fill", { field: f.id, value: f.suggested.value, confirm: true });
+      if (!latest?.fields?.some((v) => v.id === f.id && v.confirmed)) break;
+      done++;
+      // Leave each verified frame on screen long enough to read or pause.
+      if (done < approved.length) await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+    progress(null);
+    report(
+      pause.current
+        ? "Paused. Review the remaining answers."
+        : done === approved.length
+          ? "Check the filled fields and finish any questions."
+          : "Filling stopped. Check the last answer.",
+    );
+  }
+  async function edit(f) {
+    if (!manual && f.type !== "file" && !(await action("take"))) return;
+    const latest = await action("focus", { field: f.id });
+    const current = latest?.fields?.find((item) => item.id === f.id);
+    if (current) modal(current);
+  }
+  async function review() {
+    const result = await action("review");
+    if (result?.review) modal("submit");
+  }
+  const retry = () => {
+    omit([]);
+    report("");
+    start();
+  };
+  const handoff = view?.desktop && view?.phase !== "native" && !preparing && (
+    <button class="text-link" type="button" disabled={locked} onClick={() => action("handoff")}>
+      <MonitorUp /> {view.image && !view.canReview ? "Finish in " : "Open this form in "}
+      {view.desktop}
+    </button>
+  );
+  if (!view || preparing || !view.image) {
+    const native = view?.phase === "native";
+    const title = !view
+      ? "Apply with UpNext"
+      : preparing
+        ? view.phase === "opening"
+          ? "Opening the employer’s form"
+          : "Rechecking this opening"
+        : native
+          ? "You’re in control"
+          : view.blocked
+            ? "The portal needs you"
+            : "Live form unavailable";
+    return (
+      <section class="panel agent-start" aria-label="Live application">
+        <span class="agent-symbol">
+          {preparing ? <LoaderCircle class="spin" /> : native ? <Hand /> : <Globe />}
+        </span>
+        <div role="status">
+          <h2>{title}</h2>
+          <p class="hint">
+            {!view
+              ? "Review answers from your profile before sharing them with the employer."
+              : preparing
+                ? "Your details stay private until you approve what to fill."
+                : native
+                  ? "Keep this page open and return control within 15 minutes to keep the form active."
+                  : view.blocked
+                    ? "Complete " + view.blocked + " directly on the portal. The live view is paused."
+                    : view.message}
+          </p>
+          <ErrorText>{error}</ErrorText>
+        </div>
+        <div class="agent-actions">
+          {!view ? (
+            <Button arrow onClick={retry}>
+              Open live form
+            </Button>
+          ) : native ? (
+            <Button onClick={() => action("return")} busy={working}>
+              Return control
+            </Button>
+          ) : preparing ? null : view.blocked ? (
+            handoff
+          ) : (
+            <Button kind="outline" onClick={retry}>
+              Try again
+            </Button>
+          )}
+          {view && <IconButton label="Close live form" icon={X} onClick={stop} disabled={working} />}
+        </div>
+      </section>
+    );
+  }
+  const title = submitted
+    ? "Check the result"
+    : !canEdit
+      ? "Check the portal"
+      : manual
+        ? "You’re in control"
+        : filling
+          ? "Filling " + filling.step + " of " + filling.total
+          : approved.length
+            ? "Check your answers"
+            : filled
+              ? "Review the form"
+              : "Your answers are needed";
+  const hint = submitted
+    ? "Check the employer’s response before confirming in your tracker. UpNext won’t retry."
+    : !canEdit
+      ? "No supported fields are visible. Check the page or continue on the employer’s site."
+      : manual
+        ? !view.canReview
+          ? "Choose a field to edit it here. Finish in the employer’s browser window."
+          : view.unsupported
+            ? "Some controls need the employer’s browser window. Check them before submitting."
+            : "Choose a field to edit it here. Review the employer’s form before submitting."
+        : filling
+          ? filling.name
+          : note ||
+            (approved.length
+              ? "Choose what to share. The portal can save each answer as it’s filled."
+              : "Select a field to answer here, or add your details in Profile.");
+  return (
+    <section ref={panel} class="agent-live" aria-label="Live application">
+      <PortalView view={view} action={action} locked={locked} expand={() => modal("expand")} />
+      <div class="agent-rail">
+        <div class="agent-heading">
+          <div class="split">
+            <span class="agent-source">
+              <span /> Live form · {job.company}
+            </span>
+            <div class="agent-actions">
+              <IconButton icon={RefreshCw} label="Check live form" disabled={locked} onClick={refresh} />
+              <IconButton
+                icon={X}
+                label="Close live form"
+                disabled={locked}
+                onClick={() => (filled || manual ? modal("close") : stop())}
+              />
+            </div>
+          </div>
+          <div role="status">
+            <h2>{title}</h2>
+            <p class="hint">{hint}</p>
+          </div>
+        </div>
+        {!submitted && fields.length > 0 && (
+          <FormRows
+            fields={fields}
+            manual={manual}
+            locked={locked}
+            active={filling?.id}
+            skipped={skipped}
+            haveFiles={!!documents.length}
+            edit={edit}
+            focus={(f) => action("focus", { field: f.id })}
+            toggle={(id) =>
+              omit((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+            }
+          />
+        )}
+        <div class="agent-foot">
+          <ErrorText>{error}</ErrorText>
+          {filling ? (
+            <Button
+              icon={Pause}
+              kind="outline"
+              onClick={() => {
+                pause.current = true;
+              }}
+            >
+              Pause filling
+            </Button>
+          ) : (
+            interactive && (
+              <>
+                {manual && view.canReview && (
+                  <Button onClick={review} arrow disabled={locked}>
+                    Review submission
+                  </Button>
+                )}
+                {!manual && approved.length > 0 && (
+                  <Button icon={Play} disabled={locked} onClick={() => modal("answers")}>
+                    Fill {plural(approved.length, "field")}
+                  </Button>
+                )}
+                <Button
+                  icon={manual ? Check : Hand}
+                  kind={manual || approved.length ? "outline" : ""}
+                  onClick={async () => {
+                    report("");
+                    await action(manual ? "release" : "take");
+                  }}
+                  disabled={locked}
+                >
+                  {manual ? "Return control" : "Take control"}
+                </Button>
+              </>
+            )
+          )}
+          {handoff}
+        </div>
+      </div>
+      {dialog === "answers" && (
+        <Modal title={"Share with " + job.company + "?"} close={close}>
+          <div class="stack">
+            <p>
+              These values will go into the form at {view.origin}. The employer can save them before
+              submission.
+            </p>
+            <div class="answer-review">
+              {approved.map((f) => (
+                <div class="answer-row" key={f.id}>
+                  <div>
+                    <small>
+                      {f.label} · {f.suggested.source}
+                    </small>
+                    <p class="prose">{f.suggested.value}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div class="actions">
+              <Button kind="outline" onClick={close}>
+                Edit selection
+              </Button>
+              <Button
+                disabled={!approved.length || locked}
+                onClick={() => {
+                  close();
+                  fill();
+                }}
+              >
+                Fill selected answers
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {dialog === "expand" && (
+        <Modal title="Employer’s form" className="portal-large" close={close}>
+          <PortalView large view={view} action={action} locked={locked} />
+        </Modal>
+      )}
+      {typeof dialog === "object" && (
+        <AnswerEditor
+          field={dialog}
+          documents={documents}
+          draft={item?.draft}
+          working={working}
+          save={action}
+          close={close}
+          error={error}
+        />
+      )}
+      {dialog === "close" && (
+        <Modal title="Close this form?" close={close}>
+          <div class="stack">
+            <p>
+              The live browser will close. Unsaved portal edits may be lost. Your UpNext draft stays here.
+            </p>
+            <div class="actions">
+              <Button kind="outline" onClick={close}>
+                Keep working
+              </Button>
+              <Button
+                onClick={() => {
+                  close();
+                  stop();
+                }}
+              >
+                Close form
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {dialog === "submit" && (
+        <Modal
+          title={"Submit to " + job.company + "?"}
+          close={close}
+          locked={working}
+          className="submit-form"
+        >
+          <div class="stack">
+            <p>
+              <strong>{job.title}</strong>
+            </p>
+            <img class="review-frame" src={view.image} alt="Final step of the employer’s form" />
+            <p>
+              This clicks Submit application on {view.origin} once. Check your answers, files and any terms
+              on the form first.
+            </p>
+            <div class="actions">
+              <Button kind="outline" onClick={close} disabled={working}>
+                Back to form
+              </Button>
+              <Button
+                busy={working}
+                onClick={async () => {
+                  await action("submit", { review: view.review, jobId: job.id, confirm: true });
+                  close();
+                  refresh();
+                }}
+              >
+                Submit application
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </section>
+  );
+}

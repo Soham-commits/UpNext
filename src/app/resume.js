@@ -8,7 +8,13 @@ export function extract(text) {
     .slice(0, 140000);
   const lines = normalized.split("\n").map(trim).filter(Boolean);
   const email = normalized.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i)?.[0];
-  const phone = normalized.match(/(?:^|[^\d])(\+?\d[\d ()-]{7,17}\d)(?!\d)/)?.[1];
+  const phone = Array.from(
+    normalized.matchAll(/(?:^|[^\d])(\+?\d[\d ()-]{7,17}\d)(?!\d)/g),
+    (match) => match[1],
+  ).find((number) => {
+    const digits = number.replace(/\D/g, "");
+    return digits.length >= 9 && digits.length <= 15 && !/^(?:19|20)\d{2} *- *(?:19|20)\d{2}$/.test(number);
+  });
   const github = normalized.match(/github\.com\/[A-Za-z\d-]+/i)?.[0];
   const linkedin = normalized.match(/linkedin\.com\/in\/[^\s,|)]+/i)?.[0];
   const name = lines
@@ -40,6 +46,7 @@ export function extract(text) {
           summary: "summary",
           profile: "summary",
           experience: "experience",
+          projects: "experience",
           history: "experience",
           education: "education",
           skills: "skills",

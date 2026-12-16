@@ -21,10 +21,22 @@ export function useSwipe(id, locked, choose, details) {
   useEffect(() => {
     reset();
     const cancel = () => {
-      if (drag.current) reset();
+      if (!drag.current) return;
+      suppressClick.current = true;
+      reset();
+    };
+    const escape = (e) => {
+      if (e.key === "Escape" && drag.current) {
+        e.preventDefault();
+        cancel();
+      }
     };
     window.addEventListener("blur", cancel);
-    return () => window.removeEventListener("blur", cancel);
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("keydown", escape);
+    };
   }, [id]);
   function start(e) {
     if (locked || !e.isPrimary || e.button !== 0) return;

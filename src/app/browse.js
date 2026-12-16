@@ -45,6 +45,13 @@ export function gestureIntent({ dx, dy, width, velocity }) {
     return null;
   return dx > 0 ? "apply" : "pass";
 }
+// An evergreen posting can remain open for months. Flag its age without
+// calling it closed or treating a recent edit as a new publication.
+export function postingAgeNote(job, now = Date.now()) {
+  return job.posted && now - new Date(job.posted).getTime() > 90 * 86400000
+    ? "Posted over 90 days ago. Check that applications are still open."
+    : "";
+}
 export function timeSince(job, now = Date.now()) {
   const value = job.posted || job.updated;
   if (!value) return "";
@@ -53,17 +60,42 @@ export function timeSince(job, now = Date.now()) {
   const min = Math.floor(ms / 60000),
     h = Math.floor(min / 60),
     day = Math.floor(h / 24);
+  if (day >= 90)
+    return (
+      (job.posted ? "Posted " : "Updated ") +
+      new Date(value).toLocaleDateString("en", { month: "short", year: "numeric" })
+    );
   const ago = min < 1 ? "just now" : !h ? min + "m ago" : !day ? h + "h ago" : day + "d ago";
   return (job.posted ? "Posted " : "Updated ") + ago;
+}
+// Start the card preview at the employer's description of the work when
+// there is a recognizable heading. The full posting stays intact in details.
+export function roleExcerpt(description = "") {
+  const lines = (description || "")
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const section = lines.findIndex((line) =>
+    /^(?:about (?:this|the|your) (?:job|position|role|opportunity)|(?:the |your )?role(?: overview| summary| description)?|job (?:description|overview|summary)|(?:key |your |core )?responsibilities|what (?:you['’]ll|you will|will you) (?:be doing|do|work on|build))\s*[:?–-]?$/i.test(
+      line,
+    ),
+  );
+  const label = lines.findIndex((line) => /^role\s*:\s*\S/i.test(line));
+  const start = section >= 0 && section + 1 < lines.length ? section + 1 : Math.max(0, label);
+  return lines.slice(start, start + 8).join(" ");
 }
 // Public job links must survive opening a detail page in a new tab. Only
 // reconstruct board references that the supported source adapters issue.
 export function listingReference(id) {
   const match = /^greenhouse-([a-z0-9_-]{1,47})-(\d+)$/.exec(id);
   if (match) return { board: "greenhouse:" + match[1], id: match[2] };
-  const lever =
-    /^lever-([a-z0-9_-]{1,47})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(id);
-  return lever ? { board: "lever:" + lever[1], id: lever[2] } : null;
+  const listing = /^(workable|smartrecruiters|recruitee)-([a-z0-9_-]{1,47})-([a-z0-9]{1,40})$/i.exec(id);
+  if (listing) return { board: listing[1] + ":" + listing[2], id: listing[3] };
+  const external =
+    /^(lever|ashby)-([a-z0-9_-]{1,47})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
+      id,
+    );
+  return external ? { board: external[1] + ":" + external[2], id: external[3] } : null;
 }
 
 // These images are editorial illustrations, independent of the employer.

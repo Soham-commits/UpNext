@@ -1,32 +1,116 @@
 import { DatabaseSync } from "node:sqlite";
+import { openCatalog } from "./catalog.js";
 import { randomBytes, createHash, randomUUID } from "node:crypto";
 import { mkdirSync, chmodSync } from "node:fs";
 import { resolve } from "node:path";
-import { Problem } from "./sources.js";
+import { Problem, queryOf } from "./sources.js";
 import { validateRoutine } from "./schedule.js";
-import { stages } from "../src/app/domain.js";
+import { stages, initialPrefs } from "../src/app/domain.js";
 export const hash = (token) => createHash("sha256").update(token).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
+const codeDigest = (code) => hash(String(code).replace(/[\s-]/g, "").toLowerCase());
 const types = {
   pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   txt: "text/plain",
 };
+const oldId = (id) => /^example-\d+$/.test(id);
+const oldJob = (job) => job?.example || oldId(job?.id);
+// Preserve notes on previous practice listings in a private, export-only
+// archive. They must not reappear in a search, reminder, or outreach queue.
+function migrateWorkspaces(db) {
+  const rows = db
+    .prepare(
+      "SELECT id,data FROM workspaces WHERE data LIKE '%example-%' OR data LIKE '%\"example\":true%' OR json_type(data, '$.prefs.start') IS NULL OR COALESCE(json_extract(data, '$.prefs.boardVersion'), 0) < ?",
+    )
+    .all(initialPrefs.boardVersion);
+  for (const row of rows) {
+    const data = JSON.parse(row.data);
+    const removed = {};
+    function separate(items, key, test) {
+      const old = items.filter(test);
+      if (old.length) removed[key] = old;
+      return items.filter((item) => !test(item));
+    }
+    data.tracks = separate(data.tracks, "tracks", (t) => oldJob(t.job));
+    data.letters = separate(data.letters, "letters", (l) => l.example || oldId(l.jobId));
+    data.notices = separate(data.notices, "notices", (n) => /^(job|apply)\/example-\d+$/.test(n.to));
+    data.passed = separate(data.passed || [], "passed", oldId);
+    for (const r of data.routines)
+      if (r.results) r.results = separate(r.results, "routine-" + r.id, oldJob);
+    // Upgrade older search preferences once. Preserve custom board lists,
+    // saved searches and routine queries, even on subsequent restarts.
+    const early = !Object.hasOwn(data.prefs, "start");
+    const upgrade = early || (data.prefs.boardVersion ?? 0) < initialPrefs.boardVersion;
+    if (upgrade) {
+      const oldDefaults = initialPrefs.sources.slice(
+        0,
+        early ? 9 : data.prefs.boardVersion === 2 ? 60 : 30,
+      );
+      data.prefs = { ...initialPrefs, ...data.prefs, boardVersion: initialPrefs.boardVersion };
+      if (data.prefs.sources.join(",") === oldDefaults.join(","))
+        data.prefs.sources = [...initialPrefs.sources];
+    }
+    const archived = Object.keys(removed).length > 0;
+    if (!archived && !upgrade) continue;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (archived)
+        db.prepare("INSERT INTO archive(owner,data) VALUES(?,?)").run(row.id, JSON.stringify(removed));
+      db.prepare("UPDATE workspaces SET data=?, version=version+1 WHERE id=?").run(
+        JSON.stringify(data),
+        row.id,
+      );
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}
 export function validState(data) {
   if (
     !data ||
     !data.profile ||
-    !data.prefs ||
+    !Array.isArray(data.prefs?.sources) ||
     !Array.isArray(data.profile.answers) ||
     !["tracks", "letters", "notices", "searches", "routines"].every((k) => Array.isArray(data[k]))
   )
     throw new Problem("Check the workspace data.");
+  queryOf(data.prefs);
+  for (const saved of data.searches) {
+    if (!Array.isArray(saved?.query?.sources) || !saved.name || !saved.id)
+      throw new Problem("Check your saved searches.");
+    queryOf(saved.query);
+  }
+  if (
+    data.routines.some((r) => !r || (r.results != null && !Array.isArray(r.results))) ||
+    data.letters.some((l) => !l) ||
+    data.notices.some((n) => !n)
+  )
+    throw new Problem("Check your routines and activity.");
   if (
     data.tracks.some(
-      (t) => !t.job?.title || !t.job?.id || !stages.includes(t.stage) || !Array.isArray(t.history),
+      (t) =>
+        !t?.job?.title ||
+        typeof t.job.title !== "string" ||
+        !t.job.id ||
+        typeof t.job.id !== "string" ||
+        !stages.includes(t.stage) ||
+        !Array.isArray(t.history),
     )
   )
     throw new Problem("Choose a valid job and stage.");
+  if (
+    data.tracks.some((t) => oldJob(t.job)) ||
+    data.letters.some((l) => l.example || oldId(l.jobId)) ||
+    data.routines.some((r) => r.results?.some(oldJob)) ||
+    (Array.isArray(data.passed) && data.passed.some(oldId)) ||
+    data.notices.some((n) => /^(job|apply)\/example-\d+$/.test(n.to))
+  )
+    throw new Problem(
+      "This entry is from a retired practice listing. Reload to see your current workspace.",
+    );
   if (data.routines.length > 12 || new Set(data.routines.map((r) => r.id)).size !== data.routines.length)
     throw new Problem("Use up to 12 distinct routines.");
   if (
@@ -54,22 +138,39 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
   if (location !== ":memory:") chmodSync(location, 0o600);
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; PRAGMA secure_delete=ON;
     CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,code TEXT UNIQUE,data TEXT NOT NULL,version INTEGER DEFAULT 1,scheduled INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS identities(owner TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,name TEXT NOT NULL UNIQUE,salt BLOB NOT NULL,digest BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS archive(owner TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,expires INTEGER);
     CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,name TEXT,size INTEGER,type TEXT,content BLOB);
+    CREATE TABLE IF NOT EXISTS application_attempts(owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,job TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(owner,job));
     CREATE TABLE IF NOT EXISTS deliveries(owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,signature TEXT,created TEXT,status TEXT,PRIMARY KEY(owner,signature));`);
+  migrateWorkspaces(db);
+  const catalog = openCatalog(db);
   const query = (sql) => db.prepare(sql);
+  function protect(id, identity) {
+    const inserted = query("INSERT OR IGNORE INTO identities VALUES(?,?,?,?)").run(
+      id,
+      identity.name,
+      identity.salt,
+      identity.digest,
+    );
+    if (!inserted.changes) throw new Problem("That username is already in use on this installation.", 409);
+  }
   function login(id) {
     const key = token();
     query("DELETE FROM sessions WHERE expires<=?").run(Date.now());
-    query("INSERT INTO sessions VALUES(?,?,?)").run(hash(key), id, Date.now() + 86400000 * 180);
+    query("INSERT INTO sessions VALUES(?,?,?)").run(hash(key), id, Date.now() + 86400000);
     return key;
   }
   function get(id) {
-    const row = query("SELECT id,data,version FROM workspaces WHERE id=?").get(id);
+    const row = query(
+      "SELECT id,data,version,code IS NOT NULL AS hasCode,name AS username FROM workspaces LEFT JOIN identities ON owner=id WHERE id=?",
+    ).get(id);
     if (!row) return null;
+    const data = JSON.parse(row.data);
     return {
       ...row,
-      data: JSON.parse(row.data),
+      data,
       documents: query("SELECT id,name,size,type FROM documents WHERE owner=? ORDER BY rowid DESC").all(id),
     };
   }
@@ -95,12 +196,41 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
   }
   return {
     close: () => db.close(),
+    catalog,
     get,
     upload,
+    identity: (name) => query("SELECT owner,salt,digest FROM identities WHERE name=?").get(name),
+    archive: (id) => JSON.parse(query("SELECT data FROM archive WHERE owner=?").get(id)?.data || "null"),
+    signin: (id) => ({ key: login(id), user: get(id) }),
+    matchesCode: (id, code) =>
+      !!query("SELECT id FROM workspaces WHERE id=? AND code=?").get(id, codeDigest(code)),
+    replacePassword(id, identity, key) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const change = query("UPDATE identities SET salt=?,digest=? WHERE owner=? AND name=?").run(
+          identity.salt,
+          identity.digest,
+          id,
+          identity.name,
+        );
+        if (!change.changes) throw new Problem("Sign in to this profile again.");
+        query("UPDATE workspaces SET code=NULL WHERE id=?").run(id);
+        query("DELETE FROM sessions WHERE owner=? AND token<>?").run(id, hash(key));
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    protect(id, identity, key) {
+      protect(id, identity);
+      query("DELETE FROM sessions WHERE owner=? AND token<>?").run(id, hash(key));
+      return get(id);
+    },
     user: (key) =>
       key &&
       query("SELECT owner FROM sessions WHERE token=? AND expires>?").get(hash(key), Date.now())?.owner,
-    start(data, file) {
+    start(data, file, identity) {
       const id = randomUUID(),
         json = validState(data);
       db.exec("BEGIN IMMEDIATE");
@@ -110,6 +240,7 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
           json,
           Number(data.routines.some((r) => r.enabled)),
         );
+        if (identity) protect(id, identity);
         if (file) upload(id, file);
         const key = login(id);
         db.exec("COMMIT");
@@ -119,22 +250,26 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
         throw e;
       }
     },
-    code(id) {
+    code(id, currentKey) {
       const code = randomBytes(16).toString("hex");
       query("UPDATE workspaces SET code=? WHERE id=?").run(hash(code), id);
+      if (currentKey) query("DELETE FROM sessions WHERE owner=? AND token<>?").run(id, hash(currentKey));
       return code.match(/.{4}/g).join("-");
     },
     resume(code) {
-      const owner = query("SELECT id FROM workspaces WHERE code=?").get(
-        hash(String(code).replace(/[\s-]/g, "").toLowerCase()),
-      );
+      const owner = query("SELECT id FROM workspaces WHERE code=?").get(codeDigest(code));
       if (!owner) throw new Problem("That access code doesn’t match a workspace on this server.", 401);
       return { key: login(owner.id), user: get(owner.id) };
     },
     signout: (key) => query("DELETE FROM sessions WHERE token=?").run(hash(key)),
     remove: (id) => query("DELETE FROM workspaces WHERE id=?").run(id),
-    save(id, data, version) {
+    save(id, data, version, { fromClient = false } = {}) {
       const json = validState(data);
+      if (fromClient) {
+        const prior = get(id);
+        if (!prior) throw new Problem("Sign in to continue.", 401);
+        catalog.verify(data, prior.data);
+      }
       const result = query(
         "UPDATE workspaces SET data=?,version=version+1,scheduled=? WHERE id=? AND version=?",
       ).run(json, Number(data.routines.some((r) => r.enabled)), id, version);
@@ -151,6 +286,14 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
       query("DELETE FROM documents WHERE owner=? AND id=?").run(id, doc);
       return get(id).documents;
     },
+    attempted: (id, job) =>
+      query("SELECT created FROM application_attempts WHERE owner=? AND job=?").get(id, job)?.created,
+    claimApplication: (id, job) =>
+      query("INSERT OR IGNORE INTO application_attempts VALUES(?,?,?)").run(
+        id,
+        job,
+        new Date().toISOString(),
+      ).changes === 1,
     reserve: (id, sig) =>
       query("INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?)").run(
         id,

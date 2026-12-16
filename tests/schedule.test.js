@@ -1,8 +1,10 @@
+import { samples } from "./fixtures.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blank, initialPrefs, makeTrack, samples } from "../src/app/domain.js";
+import { blank, initialPrefs, makeTrack } from "../src/app/domain.js";
 import { openStore } from "../server/store.js";
-import { due, scheduler, validateRoutine } from "../server/schedule.js";
+import { due, runSearch, scheduler, validateRoutine } from "../server/schedule.js";
+import { collectJobs, findJobs } from "../server/sources.js";
 
 const routine = {
   id: "test-12345",
@@ -64,6 +66,38 @@ test("scheduler works without a browser, merges concurrent edits, and never subm
   await worker.tick(new Date("2026-12-16T03:30:00Z"));
   assert.equal(calls, 2);
   assert.equal(store.get(user.id).data.tracks.length, 9);
+});
+test("repeat runs skip tracked links, passes and ineligible years before taking the next ten", async () => {
+  const feed = Array.from({ length: 78 }, (_, i) => ({
+    id: 100 + i,
+    title: "Engineering Intern",
+    absolute_url: "https://job-boards.greenhouse.io/rubrik/jobs/" + (100 + i),
+    first_published: new Date(today - i * 60000).toISOString(),
+    content: i === 66 ? "2027 graduates only" : "",
+  }));
+  const read = async () => ({ jobs: feed });
+  const query = { ...initialPrefs, sources: ["rubrik"], graduation: "2029" };
+  const search = (q) => collectJobs(q, read);
+  const page = await findJobs(query, read);
+  assert.equal(page.jobs.length, 60);
+  assert.equal(page.total, feed.length - 1); // Known graduation mismatch excluded at search time.
+  const result = await search(query);
+  const tracks = result.jobs.slice(0, 63).map((job) => makeTrack(job));
+  tracks.push(makeTrack({ id: "manual", url: feed[63].absolute_url + "?utm_source=link" }));
+  const passed = [result.jobs[64].id];
+  const first = await runSearch({ ...routine, query }, search, passed, tracks);
+  assert.equal(first.total, 12);
+  assert.equal(first.jobs.length, 10);
+  assert.equal(first.jobs[0].listingId, "165");
+  assert.ok(first.jobs.every((job) => job.listingId !== "166"));
+  tracks.push(...first.jobs.map((job) => makeTrack(job)));
+  const next = await runSearch({ ...routine, query, action: "save" }, search, passed, tracks);
+  assert.deepEqual(
+    next.jobs.map((job) => job.listingId),
+    ["176", "177"],
+  );
+  const review = await runSearch({ ...routine, query, action: "search" }, search, passed, tracks);
+  assert.equal(review.total, 76);
 });
 test("failed and cancelled searches cannot add fake results", async (t) => {
   const store = openStore(":memory:");

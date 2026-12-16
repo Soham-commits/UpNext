@@ -1,28 +1,51 @@
 # Running UpNext
 
-The landing page lives at `/` and the workspace at `/app/`. The app needs its Node server for job boards, files, sessions and routines. A static upload of `dist/` only serves the interface.
+## On your own computer
 
-## Keep searches running
+Install [Node.js 24 or newer](https://nodejs.org/). Use one of these options.
 
-Use Node.js 24 or newer and one always-on server with a persistent private volume. Run `npm ci`, `npm run build` and `npm start`. Keep the process running with your host’s service manager. The defaults listen on [localhost:4173](http://localhost:4173). Before exposing the service, place it behind a trusted HTTPS reverse proxy that preserves the original Host header. Keep the server and database restricted to trusted users.
+| Copy | Start | Where your data lives by default |
+| --- | --- | --- |
+| Classmate ZIP | Extract the whole folder. Open `Start UpNext.command` on macOS, `Start UpNext.cmd` on Windows, or run `node start.mjs` on any platform. | `.upnext/` in your home directory |
+| Source repository | Run `npm ci` once and `npm run local` to build and open. The Mac and Windows launchers can do both on first use. | `.upnext/` inside the project |
+| Developer preview | Run `npm run dev -- --host localhost --port 4173 --strictPort` for live edits. | Same project directory as the source build |
 
-| Setting | Purpose |
+Use Chrome or Edge for the live application browser. Other browsers can browse, save and track jobs. Keep the terminal open. Use [Live jobs](http://localhost:4173/app/#jobs) to browse or [Get started](http://localhost:4173/app/) to create a profile. Stop with Ctrl+C. On macOS, double-click the project’s `Start UpNext.command` after the first install to reopen the same profiles you used during development. If port 4173 is busy, check for an existing UpNext window before starting another copy. If a launcher doesn't open, run the command for your copy in a terminal.
+
+The [classmate ZIP](https://github.com/Soham-commits/UpNext/releases/latest/download/UpNext-local.zip) contains the built app and server dependencies. It needs no npm install or account with a hosting provider. To build a new ZIP from the source, run `npm run package:local`. Share only the original `release/UpNext-local.zip`. Never share your data directory, export ZIP, credentials or access code.
+
+## Profiles and privacy
+
+- Search without signing in. Save jobs, searches, files, drafts, reminders and routines with a local username and passphrase. No email address or AI key is required.
+- Sign out from the sidebar, mobile menu or **Profile → Access & data** when finished. An independent tab starts signed out. Reloading the same tab keeps its current session until it expires. A duplicated tab may share that session. Sign-ins expire after 24 hours.
+- Create an optional private recovery code under **Access & data** and store it safely. Use **Sign in → Use an access code** on the same installation. Creating a new code invalidates the old code and signs out other sessions. If you forget your passphrase, sign in with the access code, then use **Change passphrase → Use access code instead**. This signs out other sessions and cancels the old code. Create a fresh one to keep a backup. There is no online password reset.
+- Upgrading from an older browser-only version? Use your existing code, or in the original browser choose **Sign in → Protect my profile from an earlier version** if available. Previous practice entries are excluded from searches, trackers, routines and outreach. Their notes are available in the owner's export.
+- Export your workspace or permanently delete it from **Access & data**. An export contains documents and personal details. It is for your records. To move an installation, stop UpNext first and privately back up its entire data directory. Different data directories have different profiles.
+- The database is created automatically as `upnext.sqlite`. Public job data is cached separately from private workspace data. Local SQLite data and documents are readable by the computer account that runs UpNext. Passphrases are salted and hashed. Use a trusted device, separate operating system accounts where appropriate, disk encryption and protected backups. The app doesn't synchronize between installations.
+
+## Finding and applying
+
+Choose roles and locations in **Profile → Job preferences**. Search filters narrow your choices. If a listing is outside your preferences, you can still inspect its supported URL via **Add job**. UpNext checks the posting with its provider before saving.
+
+See [Job sources and live applications](job-sources.md) for provider coverage, freshness limits and the step-by-step application flow.
+
+- Upload a résumé or LinkedIn export as PDF, DOCX or TXT up to 5 MB, or import public GitHub details. Review extracted fields. Scans may need manual entry.
+- Swipe right or choose **Apply** to start preparing. On a supported form, check the live browser view, review what to share, pause or take control, then decide whether to submit. Other applications open on the employer’s site. A form session can close after 15 minutes of inactivity. Save your draft before leaving.
+- The optional desktop helper in **Profile → Connections & AI** transfers selected contact details to supported forms. Keep the draft open. The helper checks the original tab again before filling and stores only transfer references and field names for up to ten minutes. Changing profiles, closing or reloading the draft cancels the transfer. Review and submit on the employer’s site yourself. Use **I’ve submitted it** after the employer confirms.
+- Optional [Gmail app passwords](https://support.google.com/accounts/answer/185833) and [OpenAI keys](https://platform.openai.com/api-keys) stay in tab memory and pass through the server when used. Review each request. AI charges may apply. When opening an email draft in another app, attach files there yourself.
+
+## Scheduled searches
+
+The worker checks schedules every 30 seconds in the chosen time zone. It can catch up later the same day. It can search, save matches and prepare drafts. Save and draft runs take up to ten untracked results, skipping passed jobs and explicit graduation-year conflicts. It never submits a form or sends outreach. The browser tab can close. Local routines pause when your computer sleeps, shuts down or stops running UpNext.
+
+An always-on deployment would need a running Node process, a private persistent volume and HTTPS. A static upload cannot run schedules or protect profiles. The local launcher binds to localhost. A phone or classmate on another device cannot use your localhost URL. The application browser accepts only local connections from the same computer. Keep this installation private.
+
+| Server setting | Purpose |
 | --- | --- |
-| `HOST` and `PORT` | The listening address and port. Defaults are `localhost` and `4173`. |
-| `UPNEXT_DATA_DIR` | Private, writable directory for SQLite. Defaults to `.upnext/`. Keep it outside the public files. |
-| `UPNEXT_HTTPS=1` | Set when serving through HTTPS so session cookies require secure connections. |
+| `HOST` and `PORT` | Source server listening address and port. Defaults are `localhost` and `4173`. The ZIP always uses localhost. |
+| `UPNEXT_DATA_DIR` | Private writable SQLite directory. Keep outside publicly served files. |
+| `UPNEXT_HTTPS=1` | Require secure cookies behind a trusted HTTPS proxy that preserves the original Host header. |
 
-The worker checks schedules every 30 seconds in the chosen time zone. It can catch up later the same day. A routine can search, save matches or prepare drafts. It never submits an application or sends an email. If the only server is your laptop, closing or shutting it down stops the worker. An always-on host lets the laptop stay off.
+## Source checks
 
-## Using your workspace
-
-- To use another device, create a private code in **Profile → Access & data**. Open the same server on that device and choose **Open workspace**. Keep the code private. Replacing it leaves existing sessions signed in.
-- Separate sessions keep workspaces distinct. The server stores profiles, documents, drafts and job history in SQLite. The host operator can read this data. Use a trusted host with encrypted storage and protect backups. Export or delete your workspace under **Access & data**.
-- **Job sources** include a starter set of company boards. Add more under **Job preferences**, for example `greenhouse:stripe` or `lever:company` with the actual board name. LinkedIn, Naukri and Wellfound open separately. Bring links back to UpNext and enter missing details by hand.
-- **Profile imports** accept a résumé or LinkedIn PDF, DOCX or TXT up to 5 MB, plus public GitHub details. Check extracted values before saving. Scanned files may require manual entry.
-- **Email and AI** are optional. In **Profile → Connections & AI**, enter a [Gmail app password](https://support.google.com/accounts/answer/185833) or your [OpenAI key](https://platform.openai.com/api-keys). Both stay in tab memory and pass through the server only when used. Review each request. Provider charges may apply. A mail app draft requires you to attach files yourself.
-- **Form filling** uses an optional desktop browser helper available from the same screen. Transfer only selected contact details to a supported Greenhouse or Lever form. Review and submit on the employer’s website. UpNext asks you to confirm before recording an application.
-
-## Checks
-
-`npm test` runs the domain, storage and scheduling checks. `npm run test:e2e` uses a local installation of Chrome and an isolated in-memory workspace to check the built app. No account credentials are needed.
+`npm test` covers matching, ingestion, storage, sessions, scheduling and provider safeguards. `npm run test:e2e` uses Chrome with in-memory profiles and offline job fixtures. `npm run test:live` checks public boards in an isolated browser and may open a blank employer form. It blocks form actions, submissions and email. Counts and specific roles vary as boards change. `npm run test:package` tests an extracted copy and profile persistence across restarts.

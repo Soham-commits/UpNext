@@ -1,4 +1,6 @@
-import { openStore } from "./store.js";
+import { createAgent } from "./agent.js";
+import { createIdentity, authenticate, changePassword } from "./accounts.js";
+import { hash, openStore } from "./store.js";
 import { scheduler } from "./schedule.js";
 import { details, findJobs, github, parseListing, Problem } from "./sources.js";
 import { assist, deliver } from "./providers.js";
@@ -24,18 +26,25 @@ async function bodyOf(req) {
     throw new Problem("Invalid data.");
   }
 }
-export function createApi({ directory, clock = true } = {}) {
+export function createApi({ directory, clock = true, readBoard, openBrowser } = {}) {
   const store = openStore(directory);
   const worker = scheduler(store);
+  const agent = createAgent(store, { readBoard, openBrowser });
   const requests = new Map();
-  let busy = false;
+  let busy = false,
+    closing = false,
+    active = 0;
+  function closeIfIdle() {
+    if (closing && !active && !busy) store.close();
+  }
   async function refresh() {
-    if (busy) return;
+    if (busy || closing) return;
     busy = true;
     try {
       await worker.tick();
     } finally {
       busy = false;
+      closeIfIdle();
     }
   }
   const timer = clock && setInterval(refresh, 30000);
@@ -53,8 +62,11 @@ export function createApi({ directory, clock = true } = {}) {
   }
   return {
     close: () => {
+      if (closing) return;
+      closing = true;
       clearInterval(timer);
-      store.close();
+      agent.close();
+      closeIfIdle();
     },
     handle: async (req, res, next) => {
       if (!req.url.startsWith("/api/")) return next();
@@ -62,6 +74,7 @@ export function createApi({ directory, clock = true } = {}) {
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Cache-Control", "private, no-store");
       const send = (data) => res.end(JSON.stringify(data));
+      active++;
       try {
         const host = req.headers.host;
         if (
@@ -70,47 +83,148 @@ export function createApi({ directory, clock = true } = {}) {
         )
           throw new Problem("Use the same UpNext site.", 403);
         const secure = req.socket.encrypted || process.env.UPNEXT_HTTPS === "1";
-        const key = req.headers.cookie?.match(/(?:^|;\s*)upnext=([a-zA-Z0-9_-]+)/)?.[1];
-        const id = store.user(key);
-        const cookie = (key) =>
-          res.setHeader(
-            "Set-Cookie",
-            `upnext=${key}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${key ? 15552000 : 0}${secure ? "; Secure" : ""}`,
-          );
         const route = req.method + " " + req.url.split("?")[0].slice(5);
         const remote = req.socket.remoteAddress;
-        limit(remote, 240);
-        if (route === "GET session") return send(id ? store.get(id) : null);
+        limit(remote, 300);
+        if (req.headers["x-upnext"] !== "workspace") throw new Problem("Open this in UpNext.", 403);
         const body = await bodyOf(req);
-        if (route === "POST start" || route === "POST login") {
-          limit(route + remote, 18);
-          if (id) throw new Problem("This browser already has an open workspace. Reload to continue.", 409);
-          const { key, user } =
-            route === "POST start"
-              ? store.start(blank(body.data?.profile, body.data?.prefs), body.document)
-              : store.resume(body.code);
-          cookie(key);
-          return send(user);
+        // A tab selects exactly one HttpOnly cookie. No session token enters
+        // JavaScript, a link, a document URL or the workspace JSON.
+        const selector = req.headers["x-upnext-session"] || "";
+        if (selector && !/^[a-f0-9]{24}$/.test(selector)) throw new Problem("Invalid session.", 401);
+        const cookieName = (s) => (s ? "upnext_" + s : "upnext");
+        const key = req.headers.cookie
+          ?.split(/;\s*/)
+          .find((pair) => pair.startsWith(cookieName(selector) + "="))
+          ?.split("=")[1];
+        const id = store.user(key);
+        const cookie = (name, value) =>
+          cookieName(name) +
+          "=" +
+          value +
+          "; HttpOnly; SameSite=Strict; Path=/" +
+          (value ? "" : "; Max-Age=0") +
+          (secure ? "; Secure" : "");
+        const signIn = ({ key, user }, replace = false) => {
+          const name = hash(key).slice(0, 24);
+          const headers = [cookie(name, key)];
+          if (replace) headers.push(cookie(selector, ""));
+          res.setHeader("Set-Cookie", headers.length === 1 ? headers[0] : headers);
+          return send({ ...user, session: name });
+        };
+        if (route === "POST jobs" || route === "POST details" || route === "POST inspect") {
+          limit(remote + route, route === "POST details" ? 100 : 40);
+          if (selector && (!id || hash(key).slice(0, 24) !== selector || req.headers["x-upnext-id"] !== id))
+            throw new Problem("Your session ended. Sign in again.", 401);
+          const { catalog } = store;
+          if (route === "POST jobs") {
+            const prefs = selector ? store.get(id).data.prefs : body.startingFilters;
+            // Long searches report completed boards, never provisional matches.
+            // Regular API clients still receive a single JSON response.
+            const stream = req.headers.accept === "application/x-ndjson";
+            const report = stream
+              ? (progress) => {
+                  if (res.destroyed) return;
+                  if (!res.headersSent)
+                    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+                  res.write(JSON.stringify({ progress }) + "\n");
+                }
+              : undefined;
+            const result = await findJobs(body, readBoard, { prefs, catalog, report });
+            if (selector && store.user(key) !== id) throw new Problem("Your session ended.", 401);
+            const final = { ...result, jobs: result.jobs.map(catalog.seal) };
+            return send(stream ? { result: final } : final);
+          }
+          const listing = route === "POST inspect" ? parseListing(body.url) : body;
+          if (!listing) return send(null);
+          const job = await details(listing.board, listing.id, readBoard, {
+            catalog,
+            fresh: route === "POST inspect",
+            slug: route === "POST inspect" ? listing.slug : undefined,
+          });
+          return send(catalog.seal(job));
         }
         if (route === "POST github") {
           limit(route + remote, 12);
           return send(await github(body));
         }
-        if (!id)
-          throw new Problem(
-            "Your session has ended. Reload and open your workspace with your access code.",
-            401,
-          );
-        if (req.method !== "GET" && req.headers["x-upnext-id"] !== id)
-          throw new Problem("The active workspace changed. Reload to continue.", 409);
-        if (route === "PUT state") return send(store.save(id, body.data, body.version));
-        if (route === "POST code") return send({ code: store.code(id) });
+        if (route === "POST start" || route === "POST login") {
+          limit(remote + ":auth", 15);
+          if (id && selector) throw new Problem("Sign out of this tab first.", 409);
+          if (route === "POST start") {
+            const identity = await createIdentity(body);
+            return signIn(
+              store.start(blank(body.data?.profile, body.data?.prefs), body.document, identity),
+            );
+          }
+          return signIn(body.code ? store.resume(body.code) : await authenticate(store, body));
+        }
+        // A cookie from an older, browser-wide workspace must never
+        // automatically reveal a profile to someone opening a new tab.
+        if (!selector) {
+          const prior = id && store.get(id);
+          const canUpgrade = prior && !prior.username && !prior.hasCode;
+          if (route === "GET session") return send(canUpgrade ? { legacy: true } : null);
+          if (!canUpgrade || route !== "POST protect" || body.upgrade !== true)
+            throw new Problem("Sign in to continue.", 401);
+        } else {
+          if (!id && route === "GET session") return send(null);
+          if (!id || hash(key).slice(0, 24) !== selector)
+            throw new Problem("Your session ended. Sign in to continue.", 401);
+          if (req.headers["x-upnext-id"] !== id) {
+            res.setHeader("X-UpNext-Locked", "1");
+            throw new Problem("The active workspace changed. Sign in again.", 409);
+          }
+          if (route === "GET session") return send({ ...store.get(id), session: selector });
+        }
+        if (route === "POST board") {
+          limit(id + route, 12);
+          const { total } = await findJobs({ sources: [body.key] }, readBoard, { catalog: store.catalog });
+          return send({ total });
+        }
+        if (route.startsWith("POST agent/")) {
+          if (
+            !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ||
+            !["::1", "127.0.0.1", "::ffff:127.0.0.1"].includes(remote)
+          )
+            throw new Problem("Open UpNext locally to use the live browser.", 403);
+          const action = route.slice("POST agent/".length);
+          limit(id + route, action === "start" ? 12 : 150);
+          const result = await agent.handle(id, selector, action, body);
+          if (store.user(key) !== id) throw new Problem("Your session ended.", 401);
+          return send(result);
+        }
+        if (route === "POST protect") {
+          limit(remote + ":auth", 15);
+          const identity = await createIdentity(body);
+          if (store.user(key) !== id) throw new Problem("Your session ended.", 401);
+          store.protect(id, identity, key);
+          store.signout(key);
+          return signIn(store.signin(id), true);
+        }
+        if (route === "GET archive") return send(store.archive(id));
+        if (route === "POST password") {
+          limit(remote + ":auth", 15);
+          await changePassword(store, id, key, body);
+          agent.stop(id);
+          return send({ changed: true });
+        }
+        if (route === "PUT state")
+          return send(store.save(id, body.data, body.version, { fromClient: true }));
+        if (route === "POST code") {
+          agent.stop(id);
+          return send({ code: store.code(id, key) });
+        }
         if (route === "POST logout" || route === "DELETE session") {
           if (route === "DELETE session") {
             if (body.confirm !== true) throw new Problem("Confirm workspace deletion first.");
+            agent.stop(id);
             store.remove(id);
-          } else store.signout(key);
-          cookie("");
+          } else {
+            agent.stop(id, selector);
+            store.signout(key);
+          }
+          res.setHeader("Set-Cookie", cookie(selector, ""));
           return send(null);
         }
         if (route === "POST documents") return send(store.upload(id, body));
@@ -126,22 +240,21 @@ export function createApi({ directory, clock = true } = {}) {
           return res.end(file.content);
         }
         limit(id + route, route === "POST deliver" ? 4 : 30);
-        if (route === "POST jobs") return send(await findJobs(body));
-        if (route === "POST inspect") {
-          const listing = parseListing(body.url);
-          return send(listing ? await details(listing.board, listing.id) : null);
-        }
-        if (route === "POST details") return send(await details(body.board, body.id));
         if (route === "POST run") return send(await worker.run(id, body.id));
         if (route === "POST deliver") return send(await deliver(store, id, body));
         if (route === "POST assist") return send(await assist(body));
         throw new Problem("Unknown request.", 404);
       } catch (e) {
-        res.statusCode = e.status || 500;
+        const status = e.status || 500;
+        if (!res.headersSent) res.statusCode = status;
         send({
+          ...(res.headersSent ? { status } : {}),
           error:
             e instanceof Problem ? e.message : "UpNext couldn’t complete this request. Please try again.",
         });
+      } finally {
+        active--;
+        closeIfIdle();
       }
     },
   };

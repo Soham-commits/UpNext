@@ -1,6 +1,7 @@
 import { render } from "preact";
 import { useEffect, useState, useErrorBoundary } from "preact/hooks";
 import { api, scope } from "./client.js";
+import { blank, initialPrefs, searchFromUrl } from "./domain.js";
 import { Onboarding } from "./onboarding.jsx";
 import { Logo, Button } from "./parts.jsx";
 import { WorkspaceApp } from "./workspace.jsx";
@@ -8,19 +9,40 @@ import { WorkspaceApp } from "./workspace.jsx";
 function App() {
   const [user, setUser] = useState(undefined),
     [err, error] = useState("");
+  const [legacy, setLegacy] = useState(false);
+  const [setupPrefs, setSetupPrefs] = useState(null);
   const [crash] = useErrorBoundary((e) => {
     if (import.meta.env.DEV) console.error(e);
   });
   const destination = location.hash.slice(1);
-  function enter(session, route) {
-    if (route !== undefined) history.replaceState(null, "", route ? "#" + route : "/app/");
-    scope(session?.id);
-    setUser(session);
+  function browse(prefs, route = "jobs") {
+    if (route === "jobs") history.replaceState(null, "", location.pathname + location.search + "#jobs");
+    setUser({ guest: true, id: "guest", data: blank({}, prefs), documents: [] });
+  }
+  function enter(session, route, pending) {
+    if (session?.username) setLegacy(false);
+    scope(session);
+    if (route !== undefined) history.replaceState(null, "", "/app/" + (route ? "#" + route : ""));
+    setUser(session && { ...session, pending });
+  }
+  function leave(prefs = null) {
+    setSetupPrefs(prefs);
+    enter(null, "");
   }
   useEffect(() => {
-    api("session")
-      .then((session) => enter(session))
-      .catch((e) => error(e.message));
+    const boot = async () => {
+      const result = await api("session");
+      setLegacy(!!result?.legacy);
+      const session = result?.legacy ? null : result;
+      if (!session && /^(jobs|job|apply)(\/|$)/.test(destination)) {
+        scope(null);
+        browse(searchFromUrl(initialPrefs, location.search), destination);
+      } else enter(session);
+    };
+    boot().catch((e) => error(e.message));
+    const lock = () => leave();
+    addEventListener("upnext:locked", lock);
+    return () => removeEventListener("upnext:locked", lock);
   }, []);
   if (crash || err)
     return (
@@ -42,9 +64,21 @@ function App() {
       </div>
     );
   return user ? (
-    <WorkspaceApp key={user.id} initial={user} exit={() => enter(null, "")} />
+    <WorkspaceApp
+      legacy={legacy}
+      key={user.id + (user.session || "")}
+      initial={user}
+      enter={enter}
+      exit={leave}
+    />
   ) : (
-    <Onboarding enter={enter} destination={destination} />
+    <Onboarding
+      legacy={legacy}
+      setupPrefs={setupPrefs}
+      browse={browse}
+      enter={enter}
+      destination={destination}
+    />
   );
 }
 render(<App />, document.getElementById("app"));

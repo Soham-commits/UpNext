@@ -30,11 +30,13 @@ import {
   Sources,
   ErrorText,
   CheckField,
+  useDownload,
   useApp,
 } from "./parts.jsx";
-import { trim, uid, initials, searchLabel, boards } from "./domain.js";
+import { trim, uid, initials, searchLabel, boards, boardPattern, maxBoards } from "./domain.js";
+import { ChangePassphrase } from "./access.jsx";
 import { FormHelper } from "./opportunity.jsx";
-import { api, cleanProfile, profileError, download, docLink, githubData, fillGaps } from "./client.js";
+import { api, cleanProfile, profileError, download, documentBlob, githubData, fillGaps } from "./client.js";
 const sections = [
   ["personal", "Personal details", UserRound],
   ["preferences", "Job preferences", SlidersHorizontal],
@@ -173,16 +175,24 @@ function Preferences() {
     [err, error] = useState("");
   async function submit(e) {
     e.preventDefault();
-    if (!prefs.sources.length || prefs.sources.length > 12)
-      return error("Choose between one and twelve sources.");
-    if (
-      prefs.sources.some(
-        (s) => !Object.hasOwn(boards, s) && !/^(greenhouse|lever):[a-z0-9][a-z0-9_-]{0,46}$/.test(s),
-      )
-    )
+    if (!prefs.sources.length || prefs.sources.length > maxBoards)
+      return error("Choose between one and " + maxBoards + " sources.");
+    if (prefs.sources.some((s) => !Object.hasOwn(boards, s) && !boardPattern.test(s)))
       return error("Use a company board name like greenhouse:company.");
     error("");
-    const changed = await save((d) => ({ ...d, prefs }), "Search preferences saved");
+    const changed = await save(
+      (d) => ({
+        ...d,
+        prefs,
+        // Preserve the run history and tracked jobs. The previous shortlist
+        // was created under other criteria and isn't a current recommendation.
+        routines:
+          JSON.stringify(prefs) === JSON.stringify(d.prefs)
+            ? d.routines
+            : d.routines.map((r) => ({ ...r, results: [] })),
+      }),
+      "Search preferences saved",
+    );
     if (changed && e.submitter?.value === "search") startSearch(prefs);
     else if (changed) {
       setQ(prefs);
@@ -193,7 +203,8 @@ function Preferences() {
     <form class="panel stack" onSubmit={submit}>
       <h2>Job preferences</h2>
       <p class="hint">
-        Separate roles or locations with commas. Leave a field blank to stay open to more options.
+        Choose the roles you want to see. Separate alternatives with commas. Searches and routines only
+        narrow these preferences.
       </p>
       <SearchFields value={prefs} set={update} advanced />
       <Sources value={prefs} set={update} />
@@ -217,6 +228,7 @@ function Documents() {
     [reading, busy] = useState(false),
     [err, error] = useState(""),
     [remove, ask] = useState(null);
+  const getFile = useDownload();
   async function attach(e) {
     e.preventDefault();
     if (review && profileError(form)) return error(profileError(form));
@@ -286,7 +298,7 @@ function Documents() {
               {doc.name}
               <small>{Math.ceil(doc.size / 1024)} KB</small>
             </span>
-            <IconButton icon={Download} label={"Download " + doc.name} href={docLink(doc.id)} />
+            <IconButton icon={Download} label={"Download " + doc.name} onClick={() => getFile(doc.id)} />
             <IconButton icon={Trash2} label={"Delete " + doc.name} onClick={() => ask(doc)} />
           </div>
         ))}
@@ -550,7 +562,7 @@ export function Connections({ mailOnly = false, done }) {
   );
 }
 function AccessData() {
-  const { data, documents, exit, saving } = useApp();
+  const { data, documents, user, exit, saving, open, mutate } = useApp();
   const [code, set] = useState(""),
     [dialog, show] = useState(""),
     [loading, busy] = useState(false),
@@ -561,29 +573,32 @@ function AccessData() {
     error("");
     try {
       if (action === "code") {
-        const out = await api("code", {});
-        set(out.code);
-        show("");
+        const ok = await mutate(async (account) => {
+          const out = await api("code", {});
+          set(out.code);
+          return { ...account, hasCode: 1 };
+        });
+        if (ok) show("");
       }
       if (action === "export") {
         const files = await Promise.all(
           documents.map(async (d) => {
-            const r = await fetch(docLink(d.id));
-            if (!r.ok) throw new Error("Couldn’t export all attachments. Please try again.");
+            const r = await documentBlob(d.id);
             return [d.name, new Uint8Array(await r.arrayBuffer())];
           }),
         );
         const { zipSync, strToU8 } = await import("fflate");
         const out = { "workspace.json": strToU8(JSON.stringify({ data, documents }, null, 2)) };
+        const archive = await api("archive");
+        if (archive) out["archived-entries.json"] = strToU8(JSON.stringify(archive, null, 2));
         files.forEach(
           ([name, bytes], i) =>
             (out["documents/" + (i + 1) + "-" + name.replace(/[^a-z0-9._ -]/gi, "_")] = bytes),
         );
         download(new Blob([zipSync(out, { level: 1 })], { type: "application/zip" }), "upnext-export.zip");
       }
-      if (action === "delete" || action === "logout") {
-        if (action === "delete") await api("session", { confirm: true }, { method: "DELETE" });
-        else await api("logout", {});
+      if (action === "delete") {
+        await api("session", { confirm: true }, { method: "DELETE" });
         exit();
       }
     } catch (e) {
@@ -596,26 +611,39 @@ function AccessData() {
     <>
       <section class="panel stack">
         <h2>Access & data</h2>
-        <p>
-          Your profile, applications and documents are saved on this UpNext server. This browser stays
-          signed in until you sign out or its session expires.
-        </p>
+        {user.username ? (
+          <p>
+            Signed in as <strong>{user.username}</strong> on this installation. Sign out before handing this
+            device to someone else.
+          </p>
+        ) : (
+          <>
+            <p>Add a username and passphrase to keep access to this workspace on this computer.</p>
+            <Button onClick={() => open({ kind: "access", mode: "protect" })}>Protect this profile</Button>
+          </>
+        )}
         <p class="hint">
-          Before switching browsers or clearing site data, create an access code and keep it private. Anyone
-          with this code can open your workspace.
+          Keep your recovery code private. Anyone with the code can open this profile on this installation.
         </p>
         {code && (
           <div class="access-code stack compact">
             <code>{code}</code>
             <Copy value={code} label="Copy access code" />
-            <p class="hint">
-              Keep this somewhere safe. On another device, open the same server and choose Open workspace.
-            </p>
+            <p class="hint">Save this somewhere safe. Choose Sign in → Use an access code to return.</p>
           </div>
         )}
         <Button kind="outline" disabled={loading || saving} icon={KeyRound} onClick={() => show("code")}>
           Create a new access code
         </Button>
+        {user.username && (
+          <OptionRow
+            icon={KeyRound}
+            title="Change passphrase"
+            body="Use your current passphrase or access code"
+            disabled={loading || saving}
+            onClick={() => show("password")}
+          />
+        )}
         <OptionRow
           icon={Download}
           title="Export my data"
@@ -628,7 +656,7 @@ function AccessData() {
           title="Sign out"
           body="Open a different workspace on this device"
           disabled={loading || saving}
-          onClick={() => show("logout")}
+          onClick={() => open({ kind: "signout" })}
         />
         <OptionRow
           icon={Trash2}
@@ -639,16 +667,19 @@ function AccessData() {
         />
         {!dialog && <ErrorText>{err}</ErrorText>}
       </section>
-      {dialog && (
+      {dialog === "password" && (
+        <ChangePassphrase
+          close={() => show("")}
+          onChanged={() => {
+            set("");
+            show("");
+          }}
+        />
+      )}
+      {(dialog === "code" || dialog === "delete") && (
         <Modal
           locked={loading}
-          title={
-            dialog === "delete"
-              ? "Delete your workspace?"
-              : dialog === "code"
-                ? "Create a private code?"
-                : "Sign out?"
-          }
+          title={dialog === "delete" ? "Delete your workspace?" : "Create a private code?"}
           close={() => {
             show("");
             type("");
@@ -664,15 +695,10 @@ function AccessData() {
                 </p>
                 <Field label="Type DELETE to confirm" value={confirm} onValue={type} />
               </>
-            ) : dialog === "code" ? (
-              <p>
-                This replaces your previous code. Already signed-in devices keep access. Copy the new code
-                before you leave.
-              </p>
             ) : (
               <p>
-                You need a saved access code or another signed-in device to return. Scheduled routines will
-                keep running on the server.
+                This replaces your previous code and signs out other sessions. Copy the new code before you
+                leave.
               </p>
             )}
             <ErrorText>{err}</ErrorText>
@@ -693,11 +719,7 @@ function AccessData() {
                 kind={dialog === "delete" ? "danger" : ""}
                 onClick={() => perform(dialog)}
               >
-                {dialog === "code"
-                  ? "Create code"
-                  : dialog === "delete"
-                    ? "Delete permanently"
-                    : "I have a code, sign out"}
+                {dialog === "code" ? "Create code" : "Delete permanently"}
               </Button>
             </div>
           </div>

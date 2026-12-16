@@ -1,23 +1,25 @@
 # UpNext
 
-**Find your next role and follow it through to the interview.** A free, self-hosted job search assistant for phones and laptops. No signup or AI key required.
+**Find openings, apply and keep track of the next step.** UpNext is a free, local job search assistant. Browse without an account. Sign in on your computer to keep a private shortlist, résumé and application history.
 
-![UpNext shows a software engineering role alongside its details on a laptop. On the phone, a right swipe starts a marketing internship application.](docs/images/upnext.jpg)
+[Download UpNext for local use](https://github.com/Soham-commits/UpNext/releases/latest/download/UpNext-local.zip) · [How job search and live forms work](docs/job-sources.md)
 
-### One opening at a time
+![UpNext’s dashboard on a laptop and a swipe through real openings on a phone](docs/images/upnext.jpg)
 
-Swipe **left to pass**, **right to start a draft**, or **tap for details**. Bookmark a role for later or undo a pass. On a laptop, use the buttons or the ← ↑ → keys. Prefer a list? Switch views anytime.
+## Find roles that fit
 
-- **Discover** recent openings from [Greenhouse](https://docs.greenhouse.io/job-board.html) and [Lever](https://github.com/lever/postings-api) company boards, import a link or schedule a daily search.
-- **Prepare** a cover letter with your résumé and saved answers. You review every email and submit on the employer’s site yourself.
-- **Track** applications, notes, interview stages and follow-up dates in your own workspace.
+- **Set your search once.** Choose roles and locations. Filters and routines narrow those choices across 75 employer boards on Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee. Add more companies by pasting a supported careers link.
+- **Swipe or use your keyboard.** Left passes, right starts an application and a tap or ↑ opens details. On desktop, you can also switch to a list.
+- **Watch the form fill.** Review selected answers, attach a résumé and take control at any step. Some portals require their own browser window. Only mark a job **Applied** after the employer confirms.
+- **Follow up.** Save drafts, notes and reminders. AI and Gmail are optional. Scheduled searches use your computer while it’s awake and UpNext is running.
 
-![Three phone screens showing quick setup, a marketing internship with a fit explanation, and the application tracker](docs/images/workspace.jpg)
+![Phone views of job preferences, a live opening and the application tracker](docs/images/workspace.jpg)
 
-**Try it first.** Skip setup, take the guided tour and open **All jobs → Examples**. Practice roles never contact an employer.
+## Start in two steps
 
-### Run locally
+1. Install [Node.js 24 or newer](https://nodejs.org/). For live form filling, have Chrome or Edge installed.
+2. Extract the [local ZIP](https://github.com/Soham-commits/UpNext/releases/latest/download/UpNext-local.zip). Open **Start UpNext.command** on Mac or **Start UpNext.cmd** on Windows. On any platform, run `node start.mjs` in the extracted folder.
 
-With Node.js 24+ and npm, run `npm ci` then `npm run dev`. Open [UpNext](http://localhost:5173/app/).
+Keep the terminal open. Try [Live jobs](http://localhost:4173/app/#jobs) or [Internships in India](http://localhost:4173/app/?type=Internship&location=India#jobs). Each classmate runs their own copy. SQLite starts automatically.
 
-Want searches to run while your laptop is off? [Run UpNext on an always-on server](docs/hosting.md).
+**From source**, run `npm ci` then `npm run local`. [Storage, recovery and troubleshooting](docs/hosting.md)

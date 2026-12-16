@@ -1,0 +1,452 @@
+/* Preserve the application's typography and margins. The live browser
+   and the review controls share a single working surface. */
+.page-apply .application-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 0 0 24px;
+}
+.application-head > div:first-child {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.application-head h1 {
+  font-size: clamp(26px, 2.3vw, 38px);
+  letter-spacing: -0.045em;
+  line-height: 1.08;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.application-head .actions {
+  flex-shrink: 0;
+}
+.application-head .text-link {
+  color: var(--muted);
+}
+.agent-live,
+.agent-start {
+  margin-bottom: var(--gap);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.agent-start {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.agent-symbol {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: var(--wash);
+  flex-shrink: 0;
+}
+.agent-start h2,
+.agent-heading h2 {
+  font-size: clamp(22px, 1.7vw, 28px);
+  letter-spacing: -0.04em;
+  line-height: 1.12;
+  margin-bottom: 7px;
+}
+.agent-start .agent-actions {
+  margin-left: auto;
+}
+.agent-actions,
+.portal-toolbar,
+.portal-toolbar > span,
+.agent-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.agent-live {
+  scroll-margin-top: calc(var(--top) + 16px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(315px, 25vw, 380px);
+  overflow: hidden;
+}
+.agent-live > *,
+.agent-rail > * {
+  min-width: 0;
+}
+.agent-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 510px;
+  border-left: 1px solid var(--line);
+  padding: 0 var(--card-pad);
+}
+.agent-heading {
+  padding: 18px 0;
+}
+.agent-heading .split {
+  margin-bottom: 12px;
+}
+.agent-source {
+  font-size: 13px;
+  font-weight: 550;
+  gap: 8px;
+}
+.agent-source > span {
+  height: 8px;
+  width: 8px;
+  border-radius: 50%;
+  background: #198358;
+}
+.agent-live .icon-btn,
+.portal-toolbar .icon-btn {
+  background: transparent;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+}
+.agent-live .icon-btn:hover,
+.portal-toolbar .icon-btn:hover {
+  background: var(--wash);
+}
+.agent-live svg.lucide,
+.portal-toolbar svg.lucide {
+  width: 17px;
+  height: 17px;
+}
+.agent-live .agent-actions {
+  gap: 0;
+  margin-right: -7px;
+}
+.portal-view {
+  display: flex;
+  flex-direction: column;
+  background: var(--wash);
+}
+.portal-toolbar {
+  padding: 10px 16px 10px 22px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  gap: 2px;
+}
+.portal-toolbar > span {
+  min-width: 0;
+  gap: 9px;
+  margin-right: auto;
+  overflow-wrap: anywhere;
+  flex-shrink: 1;
+}
+.portal-toolbar > span svg {
+  color: var(--muted);
+  flex: none;
+}
+.portal-window {
+  display: grid;
+  place-items: center;
+  margin-block: auto;
+  padding: clamp(12px, 1.5vw, 26px);
+}
+.portal-window img,
+.review-frame {
+  display: block;
+  width: 100%;
+  border-radius: 10px;
+  background: white;
+  box-shadow:
+    0 3px 18px #18181c0b,
+    0 0 0 1px #18181c12;
+}
+.portal-window img {
+  user-select: none;
+}
+.portal-fields {
+  flex: 1 1 0;
+  min-height: 142px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+  scrollbar-color: #c9c9ce transparent;
+}
+.portal-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+  transition: background 0.25s ease;
+}
+.portal-row.filling {
+  background: var(--wash);
+}
+.portal-row > label,
+.portal-choice {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  text-align: left;
+  cursor: pointer;
+  gap: 12px;
+  padding: 12px 3px;
+  min-height: 62px;
+}
+.portal-row input[type="checkbox"] {
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--ink);
+}
+.portal-choice svg {
+  color: var(--muted);
+  flex: none;
+}
+.portal-choice .field-done {
+  color: #167148;
+}
+.portal-answer {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+.portal-answer strong,
+.portal-answer small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-source {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-source > span {
+  flex-shrink: 0;
+}
+.answer-review {
+  max-height: 42dvh;
+  overflow: auto;
+}
+.portal-answer strong {
+  font-size: 14px;
+  font-weight: 560;
+}
+.portal-choice:hover .portal-answer strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.agent-foot {
+  display: grid;
+  gap: 10px;
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding: 17px 0;
+}
+.agent-foot .text-link {
+  justify-self: center;
+  font-size: 13px;
+}
+.agent-foot .btn {
+  width: 100%;
+}
+.portal-large.dialog {
+  width: min(96vw, 1040px);
+}
+.portal-large .dialog-inside {
+  padding: 0;
+  overflow: hidden;
+}
+.portal-large .dialog-header {
+  padding: 18px 20px 0;
+}
+.portal-large .portal-toolbar {
+  padding: 0 16px 10px 22px;
+}
+.portal-large .portal-window {
+  width: 100%;
+  overflow: auto;
+  justify-items: center;
+}
+.portal-large img {
+  max-height: calc(100dvh - 220px);
+  width: auto;
+  max-width: 100%;
+}
+.submit-form .review-frame {
+  max-height: 36dvh;
+  object-fit: contain;
+}
+@media (max-width: 1160px) {
+  .agent-live {
+    grid-template-columns: minmax(0, 1fr) 296px;
+  }
+  .agent-rail {
+    padding-inline: 18px;
+    min-height: 470px;
+  }
+  .agent-heading {
+    padding: 12px 0;
+  }
+  .agent-heading .split {
+    margin-bottom: 7px;
+  }
+  .portal-window {
+    padding: 12px;
+  }
+}
+@media (max-width: 900px) {
+  .agent-live {
+    grid-template-columns: minmax(0, 1fr) 282px;
+  }
+  .agent-start {
+    flex-wrap: wrap;
+  }
+  .agent-start > div[role="status"] {
+    flex: 1 1 64%;
+  }
+  .agent-start .agent-actions {
+    margin-left: 0;
+  }
+}
+@media (max-width: 779px) {
+  .page-apply .application-head {
+    align-items: start;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .page-apply .application-head .actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .agent-live {
+    display: flex;
+    flex-direction: column;
+    scroll-margin-top: calc(var(--top) + 8px);
+    overflow: hidden;
+  }
+  .agent-rail {
+    display: contents;
+  }
+  .agent-live > .portal-view {
+    border-bottom: 1px solid var(--line);
+  }
+  .agent-heading {
+    order: -1;
+    padding: 8px 16px 10px;
+  }
+  .agent-heading h2 {
+    margin-bottom: 4px;
+  }
+  .agent-heading .split {
+    margin-bottom: 3px;
+  }
+  .portal-window {
+    padding: 10px;
+    width: 100%;
+  }
+  .portal-window img {
+    max-height: 28svh;
+    width: auto;
+    max-width: 100%;
+    object-fit: contain;
+  }
+  .portal-large .portal-window img {
+    max-height: calc(100dvh - 195px);
+  }
+  .portal-toolbar {
+    padding: 6px 8px 6px 16px;
+    font-size: 13px;
+  }
+  .portal-fields {
+    min-height: 0;
+    max-height: clamp(108px, calc(70svh - 452px), 260px);
+    margin-inline: 16px;
+    border-top: 0;
+    flex: auto;
+  }
+  .agent-foot {
+    padding: 13px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .agent-foot .btn {
+    flex: 1 1 auto;
+    width: auto;
+    padding-inline: 14px;
+  }
+  .agent-foot .text-link {
+    width: 100%;
+    justify-content: center;
+  }
+  .agent-foot .error-text {
+    flex-basis: 100%;
+  }
+  .agent-foot .btn svg {
+    display: none;
+  }
+  .agent-start {
+    gap: 14px;
+  }
+  .agent-start .agent-symbol {
+    width: 40px;
+    height: 40px;
+  }
+  .agent-rail .icon-btn,
+  .portal-toolbar .icon-btn {
+    width: 38px;
+    height: 38px;
+  }
+}
+@media (max-width: 370px) {
+  .agent-start .agent-symbol {
+    display: none;
+  }
+  .agent-rail {
+    padding-inline: 14px;
+  }
+  .portal-toolbar {
+    font-size: 12px;
+    padding-left: 12px;
+  }
+  .portal-toolbar > span {
+    gap: 4px;
+  }
+  .portal-toolbar > span svg {
+    display: none;
+  }
+}
+@media (max-width: 779px) and (max-height: 715px) {
+  .agent-heading {
+    padding-block: 4px 6px;
+  }
+  .agent-heading .hint {
+    font-size: 13px;
+  }
+  .agent-heading h2 {
+    font-size: 20px;
+  }
+  .portal-window img {
+    max-height: 22svh;
+  }
+  .portal-window {
+    padding-block: 6px;
+  }
+  .agent-foot {
+    padding-block: 8px;
+  }
+  .agent-foot .btn {
+    min-height: 41px;
+    font-size: 14px;
+    padding-inline: 10px;
+  }
+  .portal-fields {
+    max-height: 100px;
+  }
+}

@@ -1,8 +1,17 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preact/hooks";
 import { Check, X } from "lucide-preact";
-import { api } from "./client.js";
-import { Workspace, Button, IconButton, Modal } from "./parts.jsx";
-import { samples, notice, applyNotice, makeTrack, moveTrack, sameJob, jobTypes } from "./domain.js";
+import { api, isActive } from "./client.js";
+import { Access } from "./access.jsx";
+import { Workspace, Logo, Button, IconButton, Modal } from "./parts.jsx";
+import {
+  initialPrefs,
+  searchFromUrl,
+  notice,
+  applyNotice,
+  makeTrack,
+  moveTrack,
+  sameJob,
+} from "./domain.js";
 import { Navigation, Command, Tour } from "./navigation.jsx";
 import { Home, Notifications, Tracker, Routines } from "./activity.jsx";
 import { Jobs, AddJob } from "./jobs.jsx";
@@ -34,7 +43,7 @@ function route() {
 }
 
 // Serialize edits so a slow save cannot overwrite a subsequent action.
-function useAccount(initial, toast, edits) {
+function useAccount(initial, toast, edits, exit) {
   const [user, setUser] = useState(initial),
     [saving, setSaving] = useState(false),
     [stale, setStale] = useState(false);
@@ -50,7 +59,9 @@ function useAccount(initial, toast, edits) {
     setSaving(true);
     const work = queue.current.then(async () => {
       try {
+        if (!isActive(initial)) return false;
         const next = await operation(current.current);
+        if (!isActive(initial)) return false;
         if (next) replace(next);
         if (message && next) toast(message);
         return !!next;
@@ -76,19 +87,21 @@ function useAccount(initial, toast, edits) {
     [],
   );
   useEffect(() => {
+    if (initial.guest) return;
     let active = true;
-    const sync = async () => {
-      if (document.hidden || pending.current) return;
+    const sync = async (checkAccess = false) => {
+      if ((document.hidden && checkAccess !== true) || pending.current || !isActive(initial)) return;
       const prev = current.current;
       try {
         const fresh = await api("session");
         if (!active || pending.current || prev !== current.current) return;
         if (fresh?.id !== prev.id) {
-          location.reload();
+          exit();
           return;
         }
         if (
           fresh.version !== prev.version ||
+          fresh.hasCode !== prev.hasCode ||
           JSON.stringify(fresh.documents) !== JSON.stringify(prev.documents)
         )
           replace(fresh);
@@ -102,36 +115,50 @@ function useAccount(initial, toast, edits) {
         e.returnValue = "";
       }
     };
+    const channel =
+      typeof BroadcastChannel === "function" ? new BroadcastChannel("upnext.session." + initial.id) : null;
+    if (channel)
+      channel.onmessage = ({ data }) => {
+        // A closed session also invalidates a draft behind an employer form.
+        if (data === "check") sync(true);
+      };
     const timer = setInterval(sync, 45000);
     addEventListener("focus", sync);
     addEventListener("pageshow", sync);
+    document.addEventListener("visibilitychange", sync);
     addEventListener("beforeunload", leave);
     return () => {
       active = false;
+      channel?.close();
       clearInterval(timer);
       removeEventListener("focus", sync);
       removeEventListener("pageshow", sync);
+      document.removeEventListener("visibilitychange", sync);
       removeEventListener("beforeunload", leave);
     };
   }, []);
-  return { user, save, mutate, saving, stale, setStale };
+  return { user, save, mutate, saving, stale, setStale, replace };
 }
 
-export function WorkspaceApp({ initial, exit }) {
+export function WorkspaceApp({ initial, exit, enter, legacy }) {
+  const guest = initial.guest;
   const [[page, arg], setPage] = useState(route);
   const [dialog, open] = useState(null),
     [tour, setTour] = useState(null);
   const [msg, setMsg] = useState(),
     timer = useRef();
   const [q, setQ] = useState(() => {
-    const type = new URLSearchParams(location.search).get("type");
-    return page === "jobs" && !arg && (type === "" || jobTypes.includes(type))
-      ? { ...initial.data.prefs, type }
-      : initial.data.prefs;
-  }),
+      return (
+        initial.query ||
+        (!guest && page === "jobs"
+          ? searchFromUrl(initial.data.prefs, location.search)
+          : initial.data.prefs)
+      );
+    }),
     [feed, setFeed] = useState(null);
   const [credentials, connect] = useState({ email: "", password: "", key: "", model: "gpt-4.1-mini" });
   const [recent, remember] = useState(null);
+  const formRequest = useRef(initial.pending && page === "apply" ? arg : "");
   const main = useRef(),
     back = useRef("jobs"),
     returnToJob = useRef(""),
@@ -141,8 +168,56 @@ export function WorkspaceApp({ initial, exit }) {
     setMsg({ text, error, inDialog: error && !!document.querySelector("dialog[open]") });
     timer.current = setTimeout(() => setMsg(null), error ? 7200 : 3100);
   }, []);
-  const { user, save, mutate, saving, stale, setStale } = useAccount(initial, toast, edits);
+  const {
+    user,
+    save: persist,
+    mutate,
+    saving,
+    stale,
+    setStale,
+    replace,
+  } = useAccount(initial, toast, edits, exit);
+  // A visitor can search, change views and pass in memory. Persistent actions
+  // require an explicit sign-in and run against that profile's current data.
+  const save = guest
+    ? async (change, message) => {
+        const next = change(user.data);
+        if (
+          next.tracks === user.data.tracks &&
+          next.searches === user.data.searches &&
+          next.notices === user.data.notices
+        ) {
+          replace({ ...user, data: next });
+          return true;
+        }
+        const preparing = next.tracks.find((t) => t.stage === "Preparing");
+        const reason = preparing
+          ? "Sign in to prepare your application for " + preparing.job.title + "."
+          : next.searches !== user.data.searches
+            ? "Sign in to save this search."
+            : "Sign in to save this job to your tracker.";
+        open({
+          kind: "access",
+          mode: "login",
+          reason,
+          pending: { change, message },
+          destination: preparing ? "apply/" + preparing.job.id : location.hash.slice(1),
+        });
+        return false;
+      }
+    : persist;
+  useEffect(() => {
+    if (initial.pending) persist(initial.pending.change, initial.pending.message);
+  }, []);
   const { data, documents } = user;
+  const prefsKey = JSON.stringify(data.prefs);
+  const lastPrefs = useRef(prefsKey);
+  useLayoutEffect(() => {
+    if (prefsKey === lastPrefs.current) return;
+    lastPrefs.current = prefsKey;
+    setFeed(null);
+    setQ(data.prefs);
+  }, [prefsKey]);
   const close = () => open(null);
   function go(path, replace = false) {
     close();
@@ -154,11 +229,12 @@ export function WorkspaceApp({ initial, exit }) {
   }
   useEffect(() => {
     const onHash = () => {
+      if (guest && !["jobs", "job", "apply"].includes(route()[0])) return exit();
       close();
       setPage(route());
     };
     const keys = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (!guest && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (!document.querySelector("dialog[open]")) open({ kind: "command" });
       }
@@ -173,6 +249,7 @@ export function WorkspaceApp({ initial, exit }) {
     };
   }, []);
   useLayoutEffect(() => {
+    if (page !== "apply") formRequest.current = "";
     if (["job", "apply"].includes(page)) returnToJob.current = page + "/" + arg;
     else if (page !== "profile" || !returnToJob.current) {
       returnToJob.current = "";
@@ -226,6 +303,7 @@ export function WorkspaceApp({ initial, exit }) {
     }, `Moved to ${stage}`);
   }
   function startSearch(query = data.prefs) {
+    if (location.search) history.replaceState(null, "", location.pathname + location.hash);
     setQ({ ...query });
     setFeed(null);
     go("jobs");
@@ -233,7 +311,6 @@ export function WorkspaceApp({ initial, exit }) {
   function jobById(id) {
     return [
       recent,
-      ...samples,
       ...(feed?.jobs || []),
       ...data.tracks.map((t) => t.job),
       ...data.routines.flatMap((r) => r.results || []),
@@ -241,6 +318,7 @@ export function WorkspaceApp({ initial, exit }) {
   }
   function openJob(job, apply = false) {
     const existing = tracked(job)?.job;
+    formRequest.current = apply ? existing?.id || job.id : "";
     remember(existing || job);
     go((apply ? "apply/" : "job/") + (existing?.id || job.id));
   }
@@ -256,6 +334,7 @@ export function WorkspaceApp({ initial, exit }) {
   const ctx = {
     data,
     documents,
+    guest,
     user,
     save,
     saving,
@@ -265,7 +344,14 @@ export function WorkspaceApp({ initial, exit }) {
     arg,
     go,
     close,
-    open,
+    open: guest
+      ? (payload) =>
+          open(
+            payload.kind === "access"
+              ? payload
+              : { kind: "access", mode: "login", reason: "Sign in to manage jobs and outreach." },
+          )
+      : open,
     dialog,
     exit,
     track,
@@ -274,6 +360,7 @@ export function WorkspaceApp({ initial, exit }) {
     setStage,
     jobById,
     openJob,
+    autoOpenForm: formRequest.current === arg,
     edits,
     returnToJob: returnToJob.current,
     dialogError: msg?.inDialog ? msg.text : "",
@@ -287,43 +374,124 @@ export function WorkspaceApp({ initial, exit }) {
     credentials,
     connect,
   };
-  const View = {
-    home: Home,
-    jobs: Jobs,
-    tracker: Tracker,
-    notifications: Notifications,
-    profile: Profile,
-    job: JobDetail,
-    apply: JobDetail,
-    routines: Routines,
-    outreach: Outreach,
-  }[page];
+  const View = guest
+    ? page === "job" || page === "apply"
+      ? JobDetail
+      : Jobs
+    : {
+        home: Home,
+        jobs: Jobs,
+        tracker: Tracker,
+        notifications: Notifications,
+        profile: Profile,
+        job: JobDetail,
+        apply: JobDetail,
+        routines: Routines,
+        outreach: Outreach,
+      }[page];
   return (
     <Workspace.Provider value={ctx}>
-      <div class="shell">
-        <Navigation />
+      <div class={guest ? "shell guest" : "shell"}>
+        {guest ? (
+          <header class="top-bar guest-header">
+            <Logo />
+            <div class="top-actions">
+              <button
+                type="button"
+                class="text-link"
+                onClick={() => open({ kind: "access", mode: "login" })}
+              >
+                Sign in
+              </button>
+              <Button onClick={() => exit(q)}>Get started</Button>
+            </div>
+          </header>
+        ) : (
+          <Navigation />
+        )}
         <main id="content" ref={main} tabIndex="-1" class={"workspace-content page-" + page}>
           <div key={page + "-" + arg} class="content-bound">
             <View />
           </div>
         </main>
+        {msg && !msg.inDialog && (
+          <div class={"toast" + (msg.error ? " bad" : "")} role={msg.error ? "alert" : "status"}>
+            {!msg.error && <Check />}
+            {msg.text}
+            <IconButton label="Dismiss" icon={X} onClick={() => setMsg(null)} />
+          </div>
+        )}
       </div>
+      {dialog?.kind === "signout" && (
+        <Modal title="Sign out?" close={close} locked={saving}>
+          <div class="stack">
+            {!user.username && !user.hasCode ? (
+              <>
+                <p>Add a username and passphrase so you can return to your profile.</p>
+                <Button onClick={() => open({ kind: "access", mode: "protect" })}>Protect profile</Button>
+              </>
+            ) : (
+              <>
+                <p>
+                  {user.username
+                    ? "Sign back in as " + user.username + " to pick up where you left off."
+                    : "Use your private access code to sign back in."}{" "}
+                  Saved jobs and drafts stay on this computer.
+                </p>
+                {edits.size > 0 && <p class="error-text">Unsaved notes and drafts will be lost.</p>}
+                <div class="actions">
+                  <Button kind="outline" onClick={close}>
+                    Cancel
+                  </Button>
+                  <Button
+                    busy={saving}
+                    onClick={() =>
+                      mutate(async () => {
+                        await api("logout", {});
+                        edits.clear();
+                        exit();
+                      })
+                    }
+                  >
+                    Sign out
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        </Modal>
+      )}
+      {dialog?.kind === "access" && (
+        <Access
+          legacy={legacy}
+          initial={dialog.mode}
+          close={close}
+          data={{ prefs: data.prefs }}
+          reason={dialog.reason}
+          enter={(account) =>
+            enter(
+              guest &&
+                JSON.stringify(account.data.prefs) === JSON.stringify(data.prefs) &&
+                (location.search || JSON.stringify(q) !== JSON.stringify(initialPrefs))
+                ? { ...account, query: q }
+                : account,
+              dialog.destination || (guest ? "jobs" : "profile/access"),
+              dialog.pending,
+            )
+          }
+        />
+      )}
       {dialog?.kind === "command" && <Command />}
       {dialog?.kind === "add" && <AddJob />}
       {dialog?.kind === "compose" && <Composer {...dialog} />}
       {dialog?.kind === "applied" && (
-        <Modal
-          close={close}
-          title={dialog.job.example ? "Record a practice application?" : "Did you apply?"}
-        >
+        <Modal close={close} title="Did you apply?">
           <div class="stack">
             <p>
               {dialog.job.title} · {dialog.job.company}
             </p>
             <p class="muted">
-              {dialog.job.example
-                ? "This only updates the example in your tracker. Nothing will be sent."
-                : "Confirm that you submitted this application and saw a confirmation. This only updates your tracker."}
+              Confirm only after the employer acknowledges your submission. This updates your tracker.
             </p>
             <div class="actions">
               <Button kind="outline" onClick={close}>
@@ -389,13 +557,6 @@ export function WorkspaceApp({ initial, exit }) {
             <Button onClick={() => location.reload()}>Reload workspace</Button>
           </div>
         </Modal>
-      )}
-      {msg && !msg.inDialog && (
-        <div class={"toast" + (msg.error ? " bad" : "")} role={msg.error ? "alert" : "status"}>
-          {!msg.error && <Check />}
-          {msg.text}
-          <IconButton label="Dismiss" icon={X} onClick={() => setMsg(null)} />
-        </div>
       )}
     </Workspace.Provider>
   );

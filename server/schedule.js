@@ -1,5 +1,13 @@
-import { findJobs, Problem, queryOf } from "./sources.js";
-import { makeTrack, sameJob, notice, applyNotice, plural, applicationText } from "../src/app/domain.js";
+import { collectJobs, Problem, queryOf } from "./sources.js";
+import {
+  makeTrack,
+  sameJob,
+  canonical,
+  notice,
+  applyNotice,
+  plural,
+  applicationText,
+} from "../src/app/domain.js";
 const formats = new Map();
 function at(zone, date) {
   if (!formats.has(zone)) {
@@ -56,14 +64,28 @@ export function due(r, now = new Date()) {
   const created = at(r.zone, new Date(r.since));
   return local.day > created.day || (local.day === created.day && created.time <= r.time);
 }
-export async function runSearch(r, search = findJobs, passed = []) {
+export async function runSearch(r, search = collectJobs, passed = [], tracks = []) {
   try {
-    const { jobs, total, failed } = await search(r.query);
+    const { jobs, failed } = await search(r.query);
     const hidden = new Set(passed);
-    const available = jobs.filter((job) => !hidden.has(job.id));
+    const trackedLinks = new Set();
+    const automate = r.action === "save" || r.action === "prepare";
+    if (automate) {
+      for (const { job } of tracks) {
+        hidden.add(job.id);
+        const url = canonical(job.url);
+        if (url) trackedLinks.add(url);
+      }
+    }
+    const available = jobs.filter((job) => {
+      if (hidden.has(job.id) || (trackedLinks.size && trackedLinks.has(canonical(job.url)))) return false;
+      if (automate && r.query.graduation && job.requiredYear && job.requiredYear !== r.query.graduation)
+        return false;
+      return true;
+    });
     return {
       jobs: available.slice(0, 10).map((job) => ({ ...job, description: job.description?.slice(0, 650) })),
-      total: total - (jobs.length - available.length),
+      total: available.length,
       failed,
     };
   } catch {
@@ -123,11 +145,18 @@ export function scheduler(store, search) {
     if (scheduled && !due(r, now)) return;
     running.add(key);
     try {
-      const result = await runSearch(r, search, user.data.passed);
+      const scoped =
+        search ||
+        ((query) => collectJobs(query, undefined, { prefs: user.data.prefs, catalog: store.catalog }));
+      const result = await runSearch(r, scoped, user.data.passed, user.data.tracks);
       // Refetch to retain work done in a second tab while the search ran.
       const fresh = store.get(id);
       const current = fresh?.data.routines.find((v) => v.id === r.id);
-      if (!current || JSON.stringify(r) !== JSON.stringify(current))
+      if (
+        !current ||
+        JSON.stringify(r) !== JSON.stringify(current) ||
+        JSON.stringify(fresh.data.prefs) !== JSON.stringify(user.data.prefs)
+      )
         throw new Problem("The routine changed. Run the updated search.", 409);
       return store.save(id, applyRun(fresh.data, r.id, result, now, scheduled), fresh.version);
     } finally {

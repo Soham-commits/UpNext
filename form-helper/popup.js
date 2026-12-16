@@ -15,6 +15,30 @@ const labels = {
   last: "Last name",
 };
 const forget = () => chrome.storage.session.remove("handoff");
+const runIn = async (tabId, func, ...args) =>
+  (await chrome.scripting.executeScript({ target: { tabId }, func, args }))[0].result;
+// The extension stores no contact values. Only the original, still open
+// application can supply the chosen fields, including at the final click.
+async function selectedPacket(handoff) {
+  const current = (await chrome.storage.session.get("handoff")).handoff;
+  if (!handoff.id || current?.id !== handoff.id || handoff.until <= Date.now()) return null;
+  try {
+    const packet = await runIn(handoff.sourceId, readAnswers, {
+      expectedForm: handoff.formId,
+      allowed: handoff.names,
+    });
+    if (!packet || targetKey(packet.url) !== handoff.key) return null;
+    const parts = packet.fields.name?.split(/\s+/);
+    if (parts?.length >= 2) {
+      packet.fields.first = parts[0];
+      packet.fields.last = parts.slice(1).join(" ");
+    }
+    return packet;
+  } catch {
+    // The source tab may have closed, navigated away or lost activeTab access.
+    return null;
+  }
+}
 function say(heading, text) {
   title.textContent = heading;
   message.textContent = text;
@@ -58,7 +82,7 @@ function choose(fields, label, next) {
 }
 async function start() {
   let { handoff } = await chrome.storage.session.get("handoff");
-  if (handoff?.until <= Date.now()) {
+  if (handoff && (!handoff.formId || handoff.until <= Date.now())) {
     await forget();
     handoff = null;
   }
@@ -70,8 +94,7 @@ async function start() {
   };
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const u = new URL(tab.url);
-  const run = async (func, ...args) =>
-    (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func, args }))[0].result;
+  const run = (func, ...args) => runIn(tab.id, func, ...args);
   if (
     (u.protocol === "https:" || ["localhost", "127.0.0.1"].includes(u.hostname)) &&
     u.pathname === "/app/" &&
@@ -79,17 +102,26 @@ async function start() {
   ) {
     const packet = await run(readAnswers);
     const key = targetKey(packet?.url);
-    if (!key) return say("Use a supported posting", "Open a Greenhouse or Lever application in UpNext.");
+    if (!key)
+      return say("Use a supported posting", "Open a Greenhouse, Lever or Ashby application in UpNext.");
     const url = new URL(packet.url);
     say(
       packet.role,
-      `${packet.company} · ${url.hostname}. Choose details to bring over. They expire in 10 minutes. You’ll review them again on the form.`,
+      `${packet.company} · ${url.hostname}. Choose details and keep the UpNext draft open. Review them on the form within 10 minutes.`,
     );
     return choose(packet.fields, "Open employer’s site →", async (fields) => {
       const target = await chrome.tabs.create({ url: url.href, active: false });
       const until = Date.now() + 600000;
       await chrome.storage.session.set({
-        handoff: { fields, key, tabId: target.id, until, role: packet.role, company: packet.company },
+        handoff: {
+          id: crypto.randomUUID(),
+          sourceId: tab.id,
+          formId: packet.formId,
+          names: Object.keys(fields),
+          key,
+          tabId: target.id,
+          until,
+        },
       });
       await chrome.alarms.create("expire", { when: until });
       await chrome.tabs.update(target.id, { active: true });
@@ -103,26 +135,23 @@ async function start() {
     );
   }
   const path = u.origin + u.pathname;
-  const { available, error } = await run(contactForm, path, null);
+  const { available, error } = await run(contactForm, { expected: path });
   if (error) return say("Check the tab", error);
-  const values = { ...handoff.fields };
-  const parts = values.name?.split(/\s+/);
-  if (parts?.length >= 2) {
-    values.first = parts[0];
-    values.last = parts.slice(1).join(" ");
-  }
+  const ended = () => say("Transfer ended", "Reopen the draft in UpNext and choose the details to share.");
+  const packet = await selectedPacket(handoff);
+  if (!packet) return ended();
   say(
-    handoff.role,
-    `Review contact details for ${handoff.company}. Only selected, empty fields will be filled. You submit the form yourself.`,
+    packet.role,
+    `Review contact details for ${packet.company}. Only selected, empty fields will be filled. You submit the form yourself.`,
   );
   return choose(
-    Object.fromEntries(available.map((key) => [key, values[key]])),
+    Object.fromEntries(available.map((key) => [key, packet.fields[key]])),
     "Fill selected fields",
     async (selected) => {
-      const fresh = (await chrome.storage.session.get("handoff")).handoff;
-      if (!fresh || fresh.tabId !== tab.id || fresh.until !== handoff.until || fresh.until <= Date.now())
-        return say("Details expired", "Start again in UpNext.");
-      const result = await run(contactForm, path, selected);
+      const fresh = await selectedPacket(handoff);
+      if (!fresh || Object.entries(selected).some(([key, value]) => fresh.fields[key] !== value))
+        return ended();
+      const result = await run(contactForm, { expected: path, values: selected });
       await forget();
       clear.hidden = true;
       if (result.error) return say("Check the tab", result.error);
@@ -134,5 +163,5 @@ async function start() {
   );
 }
 start().catch(() =>
-  say("Open an application", "Start on a prepared Greenhouse or Lever application in UpNext."),
+  say("Open an application", "Start on a prepared Greenhouse, Lever or Ashby application in UpNext."),
 );

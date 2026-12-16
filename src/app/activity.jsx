@@ -1,5 +1,6 @@
 import { useState, useEffect } from "preact/hooks";
 import { browseJobs } from "./browse.js";
+import { RolePoster } from "./artwork.jsx";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -34,25 +35,14 @@ import {
   Field,
   Empty,
   SearchFields,
+  BoardProgress,
   Modal,
   Sources,
   CheckField,
   ErrorText,
 } from "./parts.jsx";
 import { api, localDateTime, timeLabel } from "./client.js";
-import {
-  stages,
-  dateKey,
-  dateText,
-  searchLabel,
-  plural,
-  trim,
-  uid,
-  inbox,
-  reminders,
-  samples,
-  matchingRole,
-} from "./domain.js";
+import { stages, dateKey, dateText, searchLabel, plural, trim, uid, inbox, reminders } from "./domain.js";
 import { JobList, Cover } from "./jobs.jsx";
 import { Stage } from "./opportunity.jsx";
 
@@ -68,8 +58,8 @@ function TutorialBanner() {
         </Button>
       </div>
       <div class="welcome-art" aria-hidden="true">
-        {[7, 6, 2].map((n) => (
-          <img src={`/pictures/${n}.webp`} alt="" key={n} />
+        {[3, 0, 1].map((n) => (
+          <RolePoster key={n} index={n} />
         ))}
       </div>
       <IconButton
@@ -158,15 +148,25 @@ function UpNext() {
   );
 }
 export function Home() {
-  const { data, startSearch, feed, setFeed, q } = useApp();
-  const [looking, waiting] = useState(!feed);
+  const { data, startSearch, feed, setFeed } = useApp();
+  const q = data.prefs;
+  const key = JSON.stringify(q);
+  const scoped = feed && JSON.stringify(feed.query) === key;
+  const [looking, waiting] = useState(!scoped);
+  const [progress, report] = useState(null);
   const [unavailable, failed] = useState(false);
   useEffect(() => {
-    if (feed && Date.now() - Date.parse(feed.checkedAt) < 15 * 60_000) return;
+    if (scoped && Date.now() - Date.parse(feed.checkedAt) < 15 * 60_000) return;
     const c = new AbortController();
     waiting(true);
     failed(false);
-    api("jobs", { ...q, refresh: true }, { signal: c.signal })
+    report(null);
+    api("jobs", q, {
+      signal: c.signal,
+      onProgress: (p) => {
+        if (!c.signal.aborted) report(p);
+      },
+    })
       .then((result) => {
         if (!c.signal.aborted) setFeed({ ...result, query: q, offset: result.jobs.length });
       })
@@ -177,16 +177,11 @@ export function Home() {
         if (!c.signal.aborted) waiting(false);
       });
     return () => c.abort();
-  }, [q]);
+  }, [key]);
   const first = trim(data.profile.name).split(/\s+/)[0];
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-  const preview = browseJobs(samples, data).cards.sort(
-    (a, b) => Number(matchingRole(b, data.prefs.role)) - Number(matchingRole(a, data.prefs.role)),
-  );
-  const results = feed?.jobs.length ? feed.jobs : data.routines.find((r) => r.results?.length)?.results;
-  const matches = browseJobs(results || [], data).cards;
-  const real = matches.length ? matches : null;
+  const matches = browseJobs(scoped ? feed.jobs : [], data).cards;
   const recent = [...data.tracks].sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 3);
   const day = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
   return (
@@ -209,32 +204,34 @@ export function Home() {
               <TrackList items={recent} />
             </section>
           )}
-          {(looking || real || preview.length > 0) && (
-            <section>
-              <SectionTitle
-                title={looking || real ? "Latest openings" : "Explore example jobs"}
-                to={looking || real ? "#jobs" : "#jobs/examples"}
-                action="View all"
-              />
-              {looking && !real ? (
-                <p class="hint" role="status">
-                  Checking your job boards…
+          <section>
+            <SectionTitle title="Latest openings">
+              <button type="button" class="text-link" onClick={() => startSearch()}>
+                View all <ArrowRight />
+              </button>
+            </SectionTitle>
+            {looking || (!scoped && !unavailable) ? (
+              <BoardProgress progress={progress} small />
+            ) : unavailable || !matches.length ? (
+              <div class="panel stack compact">
+                <p class="muted">
+                  {unavailable
+                    ? "We couldn’t reach the company boards."
+                    : "No new openings match this search right now."}
                 </p>
-              ) : (
-                <>
-                  {!real && (
-                    <p class="hint example-fallback">
-                      {unavailable
-                        ? "The live boards didn’t respond."
-                        : "No new openings match this search right now."}{" "}
-                      Try these practice roles.
-                    </p>
-                  )}
-                  <JobList illustrated jobs={(real || preview).slice(0, 3)} />
-                </>
-              )}
-            </section>
-          )}
+                <button class="text-link" onClick={() => startSearch(q)}>
+                  {unavailable ? "Retry search" : "Adjust your search"} <ArrowRight />
+                </button>
+              </div>
+            ) : (
+              <>
+                {!!feed.failed?.length && (
+                  <p class="hint">Some boards didn’t respond. Open All jobs for details.</p>
+                )}
+                <JobList illustrated jobs={matches.slice(0, 3)} />
+              </>
+            )}
+          </section>
         </div>
         <aside class="rail">
           <section class="panel preference-summary">
@@ -284,10 +281,7 @@ function TrackList({ items }) {
             <Cover job={t.job} small />
             <span class="job-name">
               <strong>{t.job.title}</strong>
-              <small>
-                {t.job.company}
-                {t.job.example ? " · Example" : ""}
-              </small>
+              <small>{t.job.company}</small>
             </span>
           </button>
           <button type="button" class="track-date" onClick={() => openJob(t.job)}>
@@ -390,8 +384,8 @@ export function Tracker() {
                 <Button icon={Plus} onClick={() => open({ kind: "add" })}>
                   Add a job
                 </Button>
-                <Button kind="outline" href="#jobs/examples">
-                  Try an example
+                <Button kind="outline" href="#jobs">
+                  Browse jobs
                 </Button>
               </div>
             }
@@ -533,18 +527,24 @@ const taskLabels = {
 function RoutineForm({ item, close }) {
   const { data, save, saving } = useApp();
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const limitBoards = (query) => ({
+    ...query,
+    sources: query.sources.filter((s) => data.prefs.sources.includes(s)),
+  });
   const [form, set] = useState(
-    item || {
-      id: uid(),
-      name: "",
-      query: data.prefs,
-      frequency: "Daily",
-      weekday: "Mon",
-      time: "09:00",
-      zone,
-      action: "search",
-      enabled: true,
-    },
+    item
+      ? { ...item, query: limitBoards(item.query) }
+      : {
+          id: uid(),
+          name: "",
+          query: data.prefs,
+          frequency: "Daily",
+          weekday: "Mon",
+          time: "09:00",
+          zone,
+          action: "search",
+          enabled: true,
+        },
   );
   const [err, error] = useState("");
   const bind = (key) => ({ value: form[key], onValue: (value) => set({ ...form, [key]: value }) });
@@ -556,6 +556,7 @@ function RoutineForm({ item, close }) {
       name: trim(form.name) || searchLabel(form.query),
       since: new Date().toISOString(),
       lastDay: "",
+      results: [],
     };
     if (
       await save(
@@ -596,7 +597,10 @@ function RoutineForm({ item, close }) {
             label="Use a saved search"
             options={[[0, "Current settings"], ...data.searches.map((s) => [s.id, s.name])]}
             onValue={(v) => {
-              if (v !== "0") set({ ...form, query: data.searches.find((s) => s.id === v).query });
+              set({
+                ...form,
+                query: v === "0" ? data.prefs : limitBoards(data.searches.find((s) => s.id === v).query),
+              });
             }}
           />
         )}
@@ -605,13 +609,25 @@ function RoutineForm({ item, close }) {
             Search filters · {form.query.role || "All roles"} <ChevronRight />
           </summary>
           <div class="stack compact">
-            <SearchFields advanced value={form.query} set={(query) => set({ ...form, query })} />
-            <Sources value={form.query} set={(query) => set({ ...form, query })} />
+            <p class="hint">These filters narrow your preferences · {searchLabel(data.prefs)}</p>
+            <SearchFields
+              advanced
+              within={data.prefs}
+              value={form.query}
+              set={(query) => set({ ...form, query })}
+            />
+            <Sources
+              allowed={data.prefs.sources}
+              value={form.query}
+              set={(query) => set({ ...form, query })}
+            />
           </div>
         </details>
         <p class="hint">
-          Each run keeps the first 10 results. Drafts use your reviewed details. No emails or applications
-          are sent.
+          {form.action === "search"
+            ? "Each run keeps up to 10 results."
+            : "Each run picks up to 10 new roles. It skips tracked jobs, passes and any stated graduation year that rules you out."}{" "}
+          No emails or applications are sent.
         </p>
         <CheckField checked={form.enabled} onChange={(enabled) => set({ ...form, enabled })}>
           Run automatically on this server

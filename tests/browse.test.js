@@ -1,6 +1,7 @@
+import { samples } from "./fixtures.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blank, makeTrack, samples } from "../src/app/domain.js";
+import { blank, makeTrack } from "../src/app/domain.js";
 import {
   browseJobs,
   startApplication,
@@ -10,6 +11,8 @@ import {
   listingReference,
   assignArt,
   timeSince,
+  postingAgeNote,
+  roleExcerpt,
 } from "../src/app/browse.js";
 import { findJobs } from "../server/sources.js";
 import { applyRun } from "../server/schedule.js";
@@ -68,24 +71,38 @@ test("applying prepares a single draft without submitting or replacing prior wor
     0,
   );
 });
+test("posting age warnings use the published date and never guess from edits", () => {
+  const now = Date.parse("2026-12-16T00:00:00Z");
+  const ninety = 90 * 86400000;
+  assert.equal(postingAgeNote({ posted: now - ninety }, now), "");
+  assert.match(postingAgeNote({ posted: now - ninety - 1 }, now), /90 days/);
+  assert.match(postingAgeNote({ posted: "2025-12-01", updated: now }, now), /90 days/);
+  assert.equal(postingAgeNote({ updated: "2025-12-01" }, now), "");
+  assert.equal(postingAgeNote({ posted: "unknown" }, now), "");
+});
 test("publication beats edits when sorting and the source date is labelled accurately", async () => {
   const read = async () => ({
     jobs: [
       {
         id: 1,
         title: "A",
-        absolute_url: "https://example.org/1",
+        absolute_url: "https://job-boards.greenhouse.io/airbnb/jobs/1",
         first_published: "2025-01-01",
         updated_at: "2026-08-10",
       },
       {
         id: 2,
         title: "B",
-        absolute_url: "https://example.org/2",
+        absolute_url: "https://job-boards.greenhouse.io/airbnb/jobs/2",
         first_published: "2026-07-10",
         updated_at: "2026-07-10",
       },
-      { id: 3, title: "C", absolute_url: "https://example.org/3", updated_at: "2026-02-03" },
+      {
+        id: 3,
+        title: "C",
+        absolute_url: "https://job-boards.greenhouse.io/airbnb/jobs/3",
+        updated_at: "2026-02-03",
+      },
     ],
   });
   const { jobs } = await findJobs({ sources: ["airbnb"] }, read);
@@ -110,4 +127,15 @@ test("a run of similar listings has a stable, varied set of pictures", () => {
   assert.ok(images.every((v, i) => v !== images[i - 1]));
   assert.equal(images.includes(2), false);
   assert.deepEqual([...assignArt(jobs.slice(0, 8)).values()], images.slice(0, 8));
+});
+
+test("card excerpts lead with the work and preserve the full employer description", () => {
+  assert.equal(
+    roleExcerpt("Company intro\nRole Overview\nImprove payments.\nShip features."),
+    "Improve payments. Ship features.",
+  );
+  assert.equal(roleExcerpt("Our history\nWhat you’ll do:\n• Write tests"), "• Write tests");
+  assert.equal(roleExcerpt("Title\nRole: Writer\nWrite articles."), "Role: Writer Write articles.");
+  assert.equal(roleExcerpt("Work with a small team"), "Work with a small team");
+  assert.equal(roleExcerpt(undefined), "");
 });

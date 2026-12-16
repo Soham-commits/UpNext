@@ -1,8 +1,16 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
 
-async function attachApi(server) {
-  const { createApi } = await import("./server/api.js");
+async function attachDevApi(server) {
+  const { attach } = await server.environments.ssr.runner.import("/server/dev.js");
+  attach(server);
+}
+
+async function attachPreviewApi(server) {
+  // A literal import would pull the API into Vite's config dependencies,
+  // restarting the entire HTTP server on every edit to a shared module.
+  const entry = new URL("./server/api.js", import.meta.url);
+  const { createApi } = await import(entry.href);
   const api = createApi();
   server.middlewares.use(api.handle);
   server.httpServer?.once("close", api.close);
@@ -11,7 +19,7 @@ async function attachApi(server) {
 const jsx = { runtime: "automatic", importSource: "preact" };
 
 export default defineConfig({
-  plugins: [{ name: "upnext", configureServer: attachApi, configurePreviewServer: attachApi }],
+  plugins: [{ name: "upnext", configureServer: attachDevApi, configurePreviewServer: attachPreviewApi }],
   oxc: { jsx },
   optimizeDeps: { rolldownOptions: { transform: { jsx } } },
   server: {

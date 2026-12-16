@@ -1,0 +1,303 @@
+import { Problem } from "./sources.js";
+import { controls, inspectForm, identify } from "./form.js";
+
+// Public ATS forms and the assets those portals use. No access to another
+// browser profile, arbitrary URLs, local services, pop-ups or downloads.
+const assets = new Set([
+  "app.ashbyhq.com",
+  "cdn.ashbyprd.com",
+  "cdn.lever.co",
+  "lever-client-logos.s3.amazonaws.com",
+  "job-boards.cdn.greenhouse.io",
+  "s4-recruiting.cdn.greenhouse.io",
+  "fonts.gstatic.com",
+  "fonts.googleapis.com",
+  "dcvxs6ggqztsa.cloudfront.net",
+  "workablehr.s3.amazonaws.com",
+  "workable-application-form.s3.amazonaws.com",
+  "www.gstatic.com",
+  "www.recaptcha.net",
+  "www.google.com",
+  "challenges.cloudflare.com",
+]);
+function samePosting(target, url) {
+  if (
+    target.pathname === "/embed/job_app" &&
+    ["for", "token"].some(
+      (key) =>
+        url.searchParams.getAll(key).length !== 1 ||
+        url.searchParams.get(key) !== target.searchParams.get(key),
+    )
+  )
+    return false;
+  return (
+    url.origin === target.origin &&
+    url.pathname.replace(/\/$/, "") === target.pathname.replace(/\/$/, "") &&
+    !url.username &&
+    !url.password
+  );
+}
+export function allowedRequest(target, url, main = false, finishing = false) {
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+  if (main) return samePosting(target, url) || (finishing && url.origin === target.origin);
+  return (
+    url.origin === target.origin ||
+    assets.has(url.hostname) ||
+    /(^|\.)hcaptcha\.com$/.test(url.hostname) ||
+    /\.cdn\.greenhouse\.io$/.test(url.hostname)
+  );
+}
+
+async function launchBrowser(headless) {
+  let chromium;
+  try {
+    ({ chromium } = await import("playwright-core"));
+  } catch {
+    throw new Problem("The browser component is missing. Reinstall UpNext to use the live form.", 503);
+  }
+  for (const channel of ["chrome", "msedge", undefined]) {
+    try {
+      const browser = await chromium.launch({
+        channel,
+        headless,
+        chromiumSandbox: true,
+        timeout: 12000,
+        args: headless ? [] : ["--start-minimized"],
+      });
+      return { browser, label: channel === "msedge" ? "Edge" : channel ? "Chrome" : "Chromium" };
+    } catch {
+      /* Try the next local browser. Never install a browser silently. */
+    }
+  }
+  throw new Problem("Install Chrome or Edge to see the live form here, or use the employer link.", 503);
+}
+
+export async function openPortal(targetUrl, options = {}) {
+  const target = new URL(targetUrl);
+  const headless =
+    options.headless ??
+    (process.env.UPNEXT_HEADLESS === "1" ||
+      (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY));
+  const { browser, label } = await launchBrowser(headless);
+  const close = async () => {
+    await browser.close().catch(() => {});
+  };
+  try {
+    const context = await browser.newContext({
+      viewport: options.compact ? { width: 460, height: 320 } : { width: 924, height: 684 },
+      serviceWorkers: "block",
+      acceptDownloads: false,
+      permissions: [],
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    let finishing = false,
+      native = false,
+      rejected = false;
+    const windowSession = headless ? null : await context.newCDPSession(page);
+    const windowId = windowSession && (await windowSession.send("Browser.getWindowForTarget")).windowId;
+    async function showWindow(show) {
+      if (!windowSession) throw new Problem("This installation runs without a desktop window.");
+      await windowSession.send("Browser.setWindowBounds", {
+        windowId,
+        bounds: { windowState: show ? "normal" : "minimized" },
+      });
+      if (show) await page.bringToFront();
+    }
+    if (!headless) await showWindow(false);
+    page.on("popup", (child) => child.close().catch(() => {}));
+    page.on("download", (download) => download.cancel().catch(() => {}));
+    await context.routeWebSocket("**/*", (socket) => socket.close());
+    await context.route("**/*", async (route) => {
+      const req = route.request();
+      try {
+        // Remote fonts can hang indefinitely on a minimized desktop. Use the
+        // portal’s fallback font so the first visible frame is never held up.
+        if (req.resourceType() === "font") return await route.abort();
+        const url = new URL(req.url());
+        const main = req.isNavigationRequest() && req.frame() === page.mainFrame();
+        if (
+          !allowedRequest(target, url, main, finishing || native) ||
+          (main && req.method() !== "GET" && !finishing && !native)
+        ) {
+          if (main) rejected = true;
+          return await route.abort();
+        }
+        // Injected by the isolated test harness only, never supplied via HTTP.
+        if (options.route) return await options.route(route);
+        return await route.continue();
+      } catch {
+        await route.abort().catch(() => {});
+      }
+    });
+    function attached() {
+      if (page.isClosed() || !browser.isConnected())
+        throw new Problem("The application window closed.", 410);
+      const url = new URL(page.url());
+      if (rejected || (!finishing && !samePosting(target, url)) || url.origin !== target.origin)
+        throw new Problem(
+          "The site redirected away from this application. Open the original posting to continue.",
+          409,
+        );
+    }
+    async function read() {
+      attached();
+      const form = await page.evaluate(inspectForm);
+      attached();
+      return form;
+    }
+    async function screenshot() {
+      attached();
+      const image = await page.screenshot({
+        type: "jpeg",
+        quality: 79,
+        timeout: 4500,
+        mask: [
+          page.locator(
+            'input[type=password],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]',
+          ),
+        ],
+      });
+      attached();
+      return "data:image/jpeg;base64," + image.toString("base64");
+    }
+    async function navigate() {
+      let response;
+      try {
+        // The application can be ready before slower third-party scripts.
+        response = await page.goto(target.href, { waitUntil: "commit", timeout: 20000 });
+      } catch {
+        throw new Problem(
+          "The portal didn’t open in this browser. Use the employer link to continue.",
+          502,
+        );
+      }
+      if (!response?.ok()) throw new Problem("The portal needs you to open the posting directly.", 502);
+      attached();
+      await page
+        .locator('input:not([type="hidden"]):not([type="file"]):visible,textarea:visible')
+        .first()
+        .waitFor({ timeout: 12000 })
+        .catch(() => {});
+      // Form controls may exist before the employer's stylesheet and
+      // description settle. Align the first field after initial layout.
+      await page.waitForLoadState("load", { timeout: 2200 }).catch(() => {});
+      const raw = await read();
+      if (raw.blocked) return;
+      const first = raw.fields.find((f) => ["text", "email", "tel"].includes(f.type));
+      if (first)
+        await locate(first).evaluate(async (el) => {
+          const deadline = performance.now() + 1300;
+          let lastTop,
+            stable = 0;
+          while (el.isConnected && performance.now() < deadline) {
+            const rect = el.getBoundingClientRect();
+            if (Math.abs(rect.top - lastTop) < 2 && rect.top >= 0 && rect.bottom <= innerHeight) {
+              if (++stable >= 3) break;
+            } else {
+              stable = 0;
+              el.scrollIntoView({ block: "center", behavior: "instant" });
+              window.scrollBy({ top: Math.round(innerHeight * 0.19), behavior: "instant" });
+            }
+            lastTop = el.getBoundingClientRect().top;
+            await new Promise((resolve) => setTimeout(resolve, 90));
+          }
+        });
+    }
+    const locate = (field) => page.locator(controls).nth(field.n);
+    async function inspect(id) {
+      const raw = await read();
+      const input = raw.fields.find((f) => identify(f) === id);
+      if (raw.blocked || !input)
+        throw new Problem("The form changed. Check it again before continuing.", 409);
+      return input;
+    }
+    async function focus(field) {
+      attached();
+      await locate(field).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    }
+    async function write(field, value, file) {
+      await focus(field);
+      const handle = await locate(field).elementHandle();
+      try {
+        const current = await inspect(identify(field));
+        if (
+          current.current !== field.current ||
+          !(await handle.evaluate(
+            (el, n) => el.isConnected && document.querySelectorAll("input, textarea, select")[n] === el,
+            field.n,
+          ))
+        )
+          throw new Problem("This field changed. Review it before editing.", 409);
+        attached();
+        if (field.type === "file") {
+          await handle.setInputFiles({
+            name: file.name,
+            mimeType: file.type,
+            buffer: Buffer.from(file.content),
+          });
+        } else if (field.type === "select-one") {
+          await handle.selectOption({ value });
+        } else if (field.type === "checkbox" || field.type === "radio") {
+          await handle.setChecked(value);
+        } else {
+          await handle.fill(value);
+        }
+      } finally {
+        await handle.dispose();
+      }
+      // Count only observable values. Never infer a successful upload.
+      const after = await inspect(identify(field));
+      if (after.current !== (file?.name ?? value))
+        throw new Problem("The portal didn’t retain that value. Check the form before retrying.", 409);
+    }
+    const button = () => page.getByRole("button", { name: /^submit (?:my |your )?application$/i });
+    async function review() {
+      const state = await read();
+      if (state.blocked || !state.canReview || (await button().count()) !== 1)
+        throw new Problem("Finish this step in the employer’s application window.");
+      if (!(await button().evaluate((el) => !el.form || el.form.checkValidity()))) {
+        const invalid = page
+          .locator("input:invalid:visible,select:invalid:visible,textarea:invalid:visible")
+          .first();
+        if (await invalid.count()) await invalid.scrollIntoViewIfNeeded();
+        throw new Problem("The employer still needs some answers. Check the required fields.");
+      }
+      await button().evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    }
+    return {
+      close,
+      navigate,
+      read,
+      screenshot,
+      focus,
+      write,
+      review,
+      isClosed: () => !browser.isConnected() || page.isClosed(),
+      desktop: headless ? "" : label,
+      async scroll(direction) {
+        attached();
+        await page.evaluate(
+          (dir) => scrollBy({ top: dir * innerHeight * 0.69, behavior: "instant" }),
+          direction,
+        );
+      },
+      async handoff(show) {
+        if (!show) attached();
+        await showWindow(show);
+        native = show;
+      },
+      async submit() {
+        // A single manual click, only after the server checks a one-time
+        // confirmation for this exact visit. No scheduled action calls this.
+        attached();
+        finishing = true;
+        await button().click({ timeout: 5000 });
+      },
+    };
+  } catch (e) {
+    await close();
+    throw e;
+  }
+}

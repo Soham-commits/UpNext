@@ -21,8 +21,9 @@ import {
 } from "lucide-preact";
 import { Button, IconButton, Empty, useApp } from "./parts.jsx";
 import { api } from "./client.js";
-import { fit, searchLabel, plural, webLink } from "./domain.js";
-import { passJob, restoreJob, startApplication, timeSince } from "./browse.js";
+import { Artwork } from "./artwork.jsx";
+import { fit, monthName, searchLabel, plural, webLink } from "./domain.js";
+import { passJob, restoreJob, startApplication, timeSince, roleExcerpt, postingAgeNote } from "./browse.js";
 import { useSwipe, flyOut } from "./gestures.js";
 
 export function ViewSwitch({ cards }) {
@@ -68,7 +69,6 @@ export function UndoPass({ id }) {
   );
 }
 export function DeckHeader({
-  examples,
   criteria,
   count,
   loading,
@@ -77,12 +77,16 @@ export function DeckHeader({
   saveSearch,
   lastPass,
   checkedAt,
+  matchingStarts,
 }) {
   const active =
     criteria.role ||
     criteria.location ||
     criteria.mode ||
     criteria.type ||
+    criteria.start ||
+    criteria.graduation ||
+    criteria.postedWithin ||
     criteria.company ||
     criteria.terms ||
     criteria.minPay;
@@ -115,68 +119,51 @@ export function DeckHeader({
         </div>
       </div>
       <div class="deck-bar">
-        <nav class="segment" aria-label="Search view">
-          <a href="#jobs" aria-current={!examples ? "page" : undefined}>
-            Live jobs
-          </a>
-          <a href="#jobs/examples" aria-current={examples ? "page" : undefined}>
-            Examples
-          </a>
-        </nav>
-        <span class="deck-count hint">
-          {loading
-            ? "Checking openings…"
-            : examples
-              ? plural(count, "practice role")
-              : plural(count, "match", "matches") + (time ? " · Checked " + time : "")}
+        <span class="deck-count hint" role="status">
+          {loading ? (
+            "Checking openings…"
+          ) : (
+            <>
+              {plural(count, "opening")}
+              {criteria.start && matchingStarts != null ? (
+                <span>
+                  {matchingStarts
+                    ? matchingStarts + " starting " + monthName(criteria.start)
+                    : monthName(criteria.start) + " start unconfirmed"}
+                </span>
+              ) : time ? (
+                <span>Checked {time}</span>
+              ) : null}
+            </>
+          )}
         </span>
         <UndoPass id={lastPass} />
-        {!examples && (
-          <IconButton
-            icon={RefreshCw}
-            label="Refresh openings"
-            className={"reload-jobs" + (loading ? " rotating" : "")}
-            disabled={loading}
-            onClick={refresh}
-          />
-        )}
+        <IconButton
+          icon={RefreshCw}
+          label="Refresh openings"
+          className={"reload-jobs" + (loading ? " rotating" : "")}
+          disabled={loading}
+          onClick={refresh}
+        />
       </div>
     </>
   );
 }
 
-export function Artwork({ index, thumbnail }) {
-  const tile = index - 10;
-  const center = (n) => (-(n + 0.5) * 100) / 3 + "%";
-  const style =
-    tile >= 0
-      ? {
-          "--focus-x": center(tile % 3),
-          "--focus": center(Math.floor(tile / 3)),
-          "--crop": "458cqh",
-          "--width": "305%",
-        }
-      : undefined;
-  return (
-    <span class={"card-photo photo-" + index} aria-hidden="true" style={style}>
-      <img draggable={false} src={"/pictures/" + (tile >= 0 ? "work" : index) + ".webp"} alt="" />
-      {!thumbnail && (
-        <span class="inspect-arrow">
-          <ArrowUpRight />
-        </span>
-      )}
-    </span>
-  );
-}
 function Face({ job, art }) {
-  const facts = [job.mode, job.type].filter(Boolean);
+  const facts = [
+    job.mode,
+    job.type,
+    job.immediate ? "Immediate start" : monthName(job.startMonth),
+    job.requiredYear && job.requiredYear + " grads only",
+  ].filter(Boolean);
   return (
     <>
       <Artwork index={art} />
       <span class="card-copy">
         <span class="card-company">
           <strong>{job.company}</strong>
-          <small>{job.example ? "Example role" : timeSince(job) || job.source}</small>
+          <small>{timeSince(job) || job.source}</small>
         </span>
         <span class={"role-name" + (job.title.length > 42 ? " long" : "")}>{job.title}</span>
         {job.location && (
@@ -209,10 +196,12 @@ function Face({ job, art }) {
   );
 }
 
-function DeskDetails({ job, loading, issue, open }) {
-  const { data } = useApp();
-  const { yes, check } = fit(job, data.profile, data.prefs);
-  const match = [...yes.map((t) => [t, true]), ...check.map((t) => [t, false])].slice(0, 3);
+function DeskDetails({ job, loading, issue, expired, open }) {
+  const { data, q, guest } = useApp();
+  const { yes, check } = fit(job, data.profile, q);
+  const ageNote = postingAgeNote(job);
+  if (ageNote && !issue) check.unshift(ageNote);
+  const match = [...check.map((t) => [t, false]), ...yes.map((t) => [t, true])].slice(0, 3);
   return (
     <aside class="panel desk-details" aria-label="Current job summary">
       <div class="section-title">
@@ -223,18 +212,18 @@ function DeskDetails({ job, loading, issue, open }) {
       </div>
       {issue ? (
         <p class="muted">{issue}</p>
-      ) : loading && !job.description ? (
+      ) : loading ? (
         <div class="excerpt-loading" role="status">
           <LoaderCircle class="spin" />
           Reading the listing…
         </div>
       ) : (
         <p class="role-excerpt">
-          {job.description ||
+          {roleExcerpt(job.description) ||
             "The employer hasn’t provided a description here. Open the posting for more information."}
         </p>
       )}
-      {job.salary && <p class="role-pay">{job.salary}</p>}
+      {(job.salary || job.stipendText) && <p class="role-pay">{job.salary || job.stipendText}</p>}
       {job.skills && <p class="hint">{job.skills}</p>}
       <div class="deck-match">
         <h3>How it fits</h3>
@@ -248,13 +237,18 @@ function DeskDetails({ job, loading, issue, open }) {
         ) : (
           <p class="muted">Add skills or search preferences to compare this role with your profile.</p>
         )}
-        <a href="#profile/preferences" class="text-link">
-          Edit preferences <ArrowUpRight />
-        </a>
+        {!guest && (
+          <a href="#profile/preferences" class="text-link">
+            Edit preferences <ArrowUpRight />
+          </a>
+        )}
       </div>
       <div class="split desk-source">
-        <span class="hint">{job.example ? "Practice only. Nothing will be sent." : job.source}</span>
-        {!job.example && webLink(job.url) && (
+        <span class="hint">
+          {job.publishedBy ? "Via " + job.publishedBy + " · " : ""}
+          {job.source}
+        </span>
+        {!expired && webLink(job.url) && (
           <a class="text-link" href={job.url} target="_blank" rel="noopener noreferrer">
             Open posting <ArrowUpRight />
           </a>
@@ -306,8 +300,8 @@ function useDetails(job) {
   return preview.id === job?.id ? preview : { loading: !!job?.board };
 }
 
-export function Deck({ jobs, art, more, paging, loadMore, filters, examples, restart }) {
-  const { openJob, save, saving, track, toast } = useApp();
+export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
+  const { openJob, save, saving, track, toast, guest } = useApp();
   const [flight, hold] = useState(null);
   const busy = useRef(false),
     mounted = useRef(true);
@@ -403,14 +397,15 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, examples, res
               </Button>
             )}
             <Button onClick={filters}>Change filters</Button>
-            <Button kind="outline" href="#tracker">
-              Open tracker
-            </Button>
+            {!guest && (
+              <Button kind="outline" href="#tracker">
+                Open tracker
+              </Button>
+            )}
           </div>
         }
       >
-        You’ve reviewed these {examples ? "examples" : "openings"}. Saved jobs and applications are in your
-        tracker.
+        You’ve reviewed these openings. Saved jobs and applications are in your tracker.
       </Empty>
     );
   return (
@@ -426,7 +421,7 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, examples, res
               {...(depth ? { inert: true, tabIndex: -1, "aria-hidden": "true" } : handlers)}
               aria-keyshortcuts={depth ? undefined : "ArrowUp"}
             >
-              <Face job={entry} art={art.get(entry.id)} />
+              <Face job={!depth && full ? full : entry} art={art.get(entry.id)} />
               <span class="only-reader">View details</span>
             </button>
           ))}
@@ -460,7 +455,11 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, examples, res
         </div>
         <p class="gesture-hint hint">
           <span class="for-touch">Swipe left to pass, right to draft. Tap for details.</span>
-          <span class="for-desk">Apply opens a draft for review.</span>
+          <span class="for-desk">
+            {guest
+              ? "Sign in to prepare a draft, or open a card to apply directly."
+              : "Apply opens a draft for review."}
+          </span>
         </p>
         <div class="only-reader" role="status">
           {job.title + " at " + job.company + ". " + (job.location || "")}

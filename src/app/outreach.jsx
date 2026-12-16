@@ -24,14 +24,16 @@ import {
   Copy,
   Choices,
   CheckField,
+  useDownload,
   useApp,
 } from "./parts.jsx";
 import { Connections } from "./profile.jsx";
 import { DocumentSelect, Assist } from "./opportunity.jsx";
 import { trim, uid, applicationText } from "./domain.js";
-import { api, localDateTime, docLink } from "./client.js";
+import { api, localDateTime } from "./client.js";
 
 export function Composer({ job, letter, draft }) {
+  const getFile = useDownload();
   const { save, saving, mutate, credentials, documents, data, close } = useApp();
   const [stage, go] = useState(letter?.status === "Sent" ? "sent" : "write");
   const [saved, setSaved] = useState(!!letter),
@@ -42,7 +44,6 @@ export function Composer({ job, letter, draft }) {
     company: job?.company || "",
     title: job?.title || "",
     jobId: job?.id,
-    example: !!job?.example,
     purpose: job ? "Application" : "Inquiry",
     to: "",
     subject: "",
@@ -85,7 +86,6 @@ export function Composer({ job, letter, draft }) {
     };
     if (review && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(record.to))
       return error("Enter one recipient email address before review.");
-    if (review && form.example) return error("Example roles are for practice only.");
     const ok = await save(
       (d) => {
         const prev = d.letters.find((l) => l.id === form.id);
@@ -283,10 +283,10 @@ export function Composer({ job, letter, draft }) {
               {form.docName || "No attachment"}
             </p>
             {attachment && (
-              <a class="text-link" href={docLink(attachment.id)}>
+              <button type="button" class="text-link" onClick={() => getFile(attachment.id)}>
                 <Download />
                 Download attachment
-              </a>
+              </button>
             )}
           </div>
           {stage === "sent" ? (
