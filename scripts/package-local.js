@@ -36,6 +36,7 @@ include("dist/upnext.svg");
 for (const dir of ["assets", "devices", "customization", "fonts", "pictures"]) {
   folder("dist/" + dir, /\.(js|css|mjs|woff2|webp|glb|svg|txt)$/i);
 }
+folder("dist/jobs", /\.(html|css)$/);
 for (const module of [
   "api",
   "accounts",

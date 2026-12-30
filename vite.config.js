@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
+import { rolePages } from "./scripts/role-pages.js";
 
 async function attachDevApi(server) {
   const { attach } = await server.environments.ssr.runner.import("/server/dev.js");
@@ -19,7 +20,10 @@ async function attachPreviewApi(server) {
 const jsx = { runtime: "automatic", importSource: "preact" };
 
 export default defineConfig({
-  plugins: [{ name: "upnext", configureServer: attachDevApi, configurePreviewServer: attachPreviewApi }],
+  plugins: [
+    { name: "upnext", configureServer: attachDevApi, configurePreviewServer: attachPreviewApi },
+    rolePages(),
+  ],
   oxc: { jsx },
   optimizeDeps: { rolldownOptions: { transform: { jsx } } },
   server: {

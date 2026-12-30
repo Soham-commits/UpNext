@@ -39,7 +39,7 @@ export function createSite(options) {
           res.end();
           return;
         }
-        const filename = path === "/app/" ? "app/index.html" : path === "/" ? "index.html" : path.slice(1);
+        const filename = path.slice(1) + (path.endsWith("/") ? "index.html" : "");
         const file = resolve(root, filename);
         if (!file.startsWith(root) || !types[extname(file)]) throw Error();
         const stat = statSync(file);

@@ -8,6 +8,7 @@ Local job search app: Preact + Vite front end, Node server with SQLite, Playwrig
 - `server/` – API (`api.js`), accounts, job board sources (`sources.js`, `feeds.js`), form filling (`form.js`, `portal-browser.js`)
 - `form-helper/` – browser extension that fills application forms
 - `tests/` – `*.test.js` unit, `*.e2e.js` browser, `package.local.js` release ZIP, `boards.live.js` real job boards
+- `scripts/role-pages.js` – public `/jobs/` pages, `robots.txt` and `sitemap.xml`, written by the Vite build. Openings counts are a dated snapshot: refresh them from the live boards, never by estimate
 - `docs/` – hosting and job source notes
 
 ## Code map (ripwire)

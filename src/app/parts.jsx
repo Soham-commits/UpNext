@@ -454,7 +454,7 @@ export function SearchFields({ value: q, set, short = false, advanced = false, w
     <>
       <Field
         label="Role or keyword"
-        placeholder="e.g. Software engineer, Marketing"
+        placeholder="e.g. Sales manager, Nurse"
         maxLength={160}
         icon={Search}
         {...bind("role")}
