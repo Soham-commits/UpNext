@@ -657,7 +657,7 @@ test("a profile can add a verified careers URL and narrow filters to selected co
   await page.goto(origin + "/app/#jobs");
   await page.getByTitle("Search and filters").click();
   await dialog.getByText(/^Sources \(/).click();
-  assert.equal(await dialog.getByRole("checkbox").count(), 3);
+  assert.equal(await dialog.locator("fieldset.sources").getByRole("checkbox").count(), 3);
   assert.equal(await button("Add another board").count(), 0);
   assert.deepEqual(errors, []);
 });

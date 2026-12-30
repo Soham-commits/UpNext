@@ -25,3 +25,10 @@ Query the live code before opening files. Results are computed from the current 
 - `npm test` and `npm run build` must pass (the pre-push hook enforces this: `git config core.hooksPath .githooks`)
 - UI or server changes: also `npm run test:e2e`
 - Packaging changes: also `npm run test:package`
+
+## Deployment
+
+- The live site is the Vercel project `upnext-in`, deployed by hand with the CLI; pushing to GitHub does not deploy it.
+- Hosted-only code: `api/index.mjs`, `vercel.json`, `server/cloud.js`, `server/cloud-browser.js`, `server/vault.js`, `server/portal-runtime.mjs`. The tests don't cover it.
+- `main` is behind the live site until the recovered code is merged, so don't deploy from `main`.
+- A new file under `server/` that the local app imports must also be listed in `scripts/package-local.js`.

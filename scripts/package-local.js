@@ -45,6 +45,8 @@ for (const module of [
   "catalog",
   "feeds",
   "sources",
+  "directories",
+  "queue",
   "schedule",
   "site",
   "start",
