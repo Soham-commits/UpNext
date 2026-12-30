@@ -8,17 +8,18 @@ const stored = (key) => Object.hasOwn(boards, key.replace(/:full$/, ""));
 
 // The reusable cache contains public board responses, never a profile,
 // selected filters, document, browser image or a person's search history.
-export function openCatalog(db) {
+export function openCatalog(db, signingKey) {
   db.exec(
     "CREATE TABLE IF NOT EXISTS boards(source TEXT PRIMARY KEY, checked INTEGER NOT NULL, count INTEGER NOT NULL, content BLOB NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS closed_posts(id TEXT PRIMARY KEY, until INTEGER NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS installation(name TEXT PRIMARY KEY, value BLOB NOT NULL);",
   );
   // Invalidate normalized public rows when interpretation of a source changes.
-  if (db.prepare("INSERT OR IGNORE INTO installation VALUES('feed-format-3',?)").run(3).changes)
+  if (db.prepare("INSERT OR IGNORE INTO installation VALUES('feed-format-5',?)").run(5).changes)
     db.exec("DELETE FROM boards");
   db.prepare("INSERT OR IGNORE INTO installation VALUES('listings',?)").run(randomBytes(32));
-  const secret = db.prepare("SELECT value FROM installation WHERE name='listings'").get().value;
+  const secret =
+    signingKey || db.prepare("SELECT value FROM installation WHERE name='listings'").get().value;
   const read = db.prepare("SELECT checked,content FROM boards WHERE source=? AND checked>? AND checked<=?");
   const write = db.prepare("INSERT OR REPLACE INTO boards VALUES(?,?,?,?)");
   const forget = db.prepare("DELETE FROM boards WHERE source=?");

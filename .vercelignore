@@ -1,0 +1,17 @@
+.git
+.github
+.vercel
+.env*
+.upnext
+**/*.sqlite*
+**/*.db
+**/*.key
+**/*.pem
+**/*.log
+node_modules
+dist
+release
+docs
+tests
+Start UpNext.*
+README.md

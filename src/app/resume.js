@@ -1,6 +1,7 @@
 // Parse documents locally. Only the reviewed profile and selected document are saved.
 import { trim } from "./domain.js";
-const maxSize = 5 * 1024 * 1024;
+import { uploadMB } from "./environment.js";
+const maxSize = uploadMB * 1024 * 1024;
 export function extract(text) {
   const normalized = text
     .replace(/\u0000/g, "")
@@ -104,7 +105,7 @@ export function encodeFile(file) {
 }
 export async function readResume(file) {
   if (!file || !/\.(pdf|docx|txt)$/i.test(file.name) || !file.size || file.size > maxSize)
-    throw Error("Choose a PDF, DOCX or TXT file up to 5 MB.");
+    throw Error(`Choose a PDF, DOCX or TXT file up to ${uploadMB} MB.`);
   const document = await encodeFile(file);
   const fields = await plainText(file)
     .then(extract)

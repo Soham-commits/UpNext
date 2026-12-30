@@ -1,3 +1,5 @@
+import { RunningApplications } from "./swipe-mode.jsx";
+import { hosted } from "./environment.js";
 import { useState, useEffect } from "preact/hooks";
 import { browseJobs } from "./browse.js";
 import { RolePoster } from "./artwork.jsx";
@@ -416,9 +418,16 @@ export function Tracker() {
   );
 }
 export function Notifications() {
-  const { data, save, go, saving } = useApp();
+  const { data, save, go, saving, user, openJob } = useApp();
   const [filter, set] = useState("All");
-  const list = inbox(data);
+  const list = inbox(data, user.tasks);
+  const visit = (id, to) => {
+    const n = list.find((n) => n.id === id);
+    const job = n?.job && data.tracks.find((t) => t.job.id === n.job)?.job;
+    if (job && n.manual && user.tasks?.some((t) => t.job === n.job && t.status === "needs"))
+      openJob(job, true);
+    else go(to);
+  };
   const future = reminders(data.tracks).filter((t) => t.reminder > dateKey());
   const read = (id, to) =>
     save((d) => ({
@@ -428,9 +437,13 @@ export function Notifications() {
           ? { ...t, seenReminder: t.reminder }
           : t,
       ),
+      seenApplications: list
+        .filter((n) => n.job && (!id || n.id === id || n.read))
+        .map((n) => n.id)
+        .slice(0, 300),
       notices: d.notices.map((n) => (!id || n.id === id ? { ...n, read: true } : n)),
     })).then((ok) => {
-      if (ok && to) go(to);
+      if (ok && to) visit(id, to);
     });
   const shown = filter === "Unread" ? list.filter((n) => !n.read) : list;
   return (
@@ -451,6 +464,7 @@ export function Notifications() {
               </button>
             ))}
           </div>
+          <RunningApplications />
           {shown.length ? (
             <div class="panel list-panel">
               {shown.map((n) => (
@@ -458,7 +472,7 @@ export function Notifications() {
                   <button
                     type="button"
                     class={"option-row" + (n.read ? "" : " unread")}
-                    onClick={() => (n.read ? go(n.to) : read(n.id, n.to))}
+                    onClick={() => (n.read ? visit(n.id, n.to) : read(n.id, n.to))}
                   >
                     {n.id.startsWith("reminder-") ? <CalendarClock /> : <Bell />}
                     <span>
@@ -474,7 +488,7 @@ export function Notifications() {
                 </div>
               ))}
             </div>
-          ) : (
+          ) : user.tasks?.some((t) => t.status === "running") ? null : (
             <Empty
               title={filter === "Unread" ? "You’re all caught up" : "No notifications yet"}
               icon={Bell}
@@ -741,9 +755,11 @@ export function Routines() {
             <h3>Where searches run</h3>
             <p>Routines run on the UpNext server. You can close this tab.</p>
             <p class="hint">
-              {["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
-                ? "This server is on your computer. It must stay awake and running. Use an always-on host for searches while your device is off."
-                : "Searches can continue while your device is off if the host stays online."}
+              {hosted
+                ? "This site runs on demand. Use Run now to start a search. For unattended schedules, run UpNext on an always-on server."
+                : ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+                  ? "This server is on your computer. It must stay awake and running. Use an always-on host for searches while your device is off."
+                  : "Searches can continue while your device is off if the host stays online."}
             </p>
             <a class="text-link" href="#notifications">
               See notifications <ArrowRight />

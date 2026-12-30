@@ -1,3 +1,4 @@
+import { hosted } from "./environment.js";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   ArrowDown,
@@ -125,7 +126,10 @@ function usePortal(jobId, autoOpen) {
     const reload = () => {
       if (!document.hidden && !document.querySelector("dialog[open]")) refresh();
     };
-    const timer = setInterval(reload, pending(view) ? 420 : view.phase === "submitted" ? 1500 : 2800);
+    const timer = setInterval(
+      reload,
+      pending(view) ? (hosted ? 1200 : 420) : view.phase === "submitted" ? 2500 : hosted ? 9500 : 2800,
+    );
     document.addEventListener("visibilitychange", reload);
     return () => {
       clearInterval(timer);
@@ -415,7 +419,9 @@ export function LiveApplication({ job, item, autoOpen }) {
             {!view
               ? "Review answers from your profile before sharing them with the employer."
               : preparing
-                ? "Your details stay private until you approve what to fill."
+                ? hosted
+                  ? "Starting a private browser. This can take about 30 seconds. Keep this page open."
+                  : "Your details stay private until you approve what to fill."
                 : native
                   ? "Keep this page open and return control within 15 minutes to keep the form active."
                   : view.blocked
@@ -434,7 +440,11 @@ export function LiveApplication({ job, item, autoOpen }) {
               Return control
             </Button>
           ) : preparing ? null : view.blocked ? (
-            handoff
+            handoff || (
+              <Button external href={job.applyUrl || job.url}>
+                Continue on portal
+              </Button>
+            )
           ) : (
             <Button kind="outline" onClick={retry}>
               Try again
@@ -464,9 +474,13 @@ export function LiveApplication({ job, item, autoOpen }) {
       ? "No supported fields are visible. Check the page or continue on the employer’s site."
       : manual
         ? !view.canReview
-          ? "Choose a field to edit it here. Finish in the employer’s browser window."
+          ? hosted
+            ? "This step needs the employer’s site. Your private form won’t transfer to a different browser."
+            : "Choose a field to edit it here. Finish in the employer’s browser window."
           : view.unsupported
-            ? "Some controls need the employer’s browser window. Check them before submitting."
+            ? hosted
+              ? "Some controls need the employer’s site. Check all fields before submitting."
+              : "Some controls need the employer’s browser window. Check them before submitting."
             : "Choose a field to edit it here. Review the employer’s form before submitting."
         : filling
           ? filling.name

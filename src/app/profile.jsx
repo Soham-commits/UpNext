@@ -613,12 +613,12 @@ function AccessData() {
         <h2>Access & data</h2>
         {user.username ? (
           <p>
-            Signed in as <strong>{user.username}</strong> on this installation. Sign out before handing this
+            Signed in as <strong>{user.username}</strong> on this UpNext site. Sign out before handing this
             device to someone else.
           </p>
         ) : (
           <>
-            <p>Add a username and passphrase to keep access to this workspace on this computer.</p>
+            <p>Add a username and passphrase to keep access to this workspace with your sign-in.</p>
             <Button onClick={() => open({ kind: "access", mode: "protect" })}>Protect this profile</Button>
           </>
         )}

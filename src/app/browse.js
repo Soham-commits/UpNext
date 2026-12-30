@@ -1,4 +1,4 @@
-import { canonical, makeTrack, sameJob, moveTrack, notice, applyNotice } from "./domain.js";
+import { canonical, openingKey, makeTrack, sameJob, moveTrack, notice, applyNotice } from "./domain.js";
 
 // Keep only board identifiers for passes. No duplicate copies of descriptions
 // or private tracking notes are needed to undo a decision.
@@ -12,15 +12,18 @@ export function restoreJob(state, id) {
 export function browseJobs(jobs, state) {
   const passed = new Set(state.passed);
   const saved = new Set(),
+    keys = new Set(),
     links = new Set();
   for (const { job, stage } of state.tracks) {
     if (stage === "Found") continue;
     saved.add(job.id);
+    if (openingKey(job)) keys.add(openingKey(job));
     if (job.url) links.add(canonical(job.url));
   }
   const available = jobs.filter((job) => !passed.has(job.id));
   const cards = available.filter(
-    (job) => !saved.has(job.id) && !(job.url && links.has(canonical(job.url))),
+    (job) =>
+      !saved.has(job.id) && !keys.has(openingKey(job)) && !(job.url && links.has(canonical(job.url))),
   );
   const matchingPasses = new Set(jobs.filter((job) => passed.has(job.id)).map((job) => job.id));
   const lastPass = state.passed?.find((id) => matchingPasses.has(id));
@@ -87,6 +90,8 @@ export function roleExcerpt(description = "") {
 // Public job links must survive opening a detail page in a new tab. Only
 // reconstruct board references that the supported source adapters issue.
 export function listingReference(id) {
+  const hub = /^(unstop-(?:internships|jobs)|amazon-india|himalayas-india)-([0-9a-f]{2,32})$/.exec(id);
+  if (hub) return { board: hub[1].replace("-", ":"), id: hub[2] };
   const match = /^greenhouse-([a-z0-9_-]{1,47})-(\d+)$/.exec(id);
   if (match) return { board: "greenhouse:" + match[1], id: match[2] };
   const listing = /^(workable|smartrecruiters|recruitee)-([a-z0-9_-]{1,47})-([a-z0-9]{1,40})$/i.exec(id);

@@ -42,8 +42,8 @@ const actions = [
   ["profile/access", "Access & data", UserRound],
 ];
 function Links({ items, mobile = false, done }) {
-  const { page, data } = useApp();
-  const unread = inbox(data).filter((n) => !n.read).length;
+  const { page, data, user } = useApp();
+  const unread = inbox(data, user.tasks).filter((n) => !n.read).length;
   return items.map(([key, title, Icon, short]) => (
     <a
       href={"#" + key}
@@ -52,6 +52,7 @@ function Links({ items, mobile = false, done }) {
         page === key || (["job", "apply"].includes(page) && key === "jobs") ? "page" : undefined
       }
       onClick={done}
+      data-running={key === "notifications" && !!user.tasks?.some((t) => t.status === "running")}
       data-tip={key}
       key={key}
     >
@@ -137,11 +138,11 @@ function Side({ done }) {
   );
 }
 export function Navigation() {
-  const { open, page, data } = useApp();
+  const { open, page, data, user } = useApp();
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const [menu, show] = useState(false);
   useEffect(() => show(false), [page]);
-  const unread = inbox(data).filter((n) => !n.read).length;
+  const unread = inbox(data, user.tasks).filter((n) => !n.read).length;
   return (
     <>
       <a
@@ -176,6 +177,7 @@ export function Navigation() {
             label={unread ? `Notifications, ${unread} unread` : "Notifications"}
             href="#notifications"
             data-unread={!!unread}
+            data-running={!!user.tasks?.some((t) => t.status === "running")}
           />
           <Button
             icon={Plus}

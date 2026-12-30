@@ -1,3 +1,5 @@
+import { hosted } from "./environment.js";
+import { ApplicationSignal } from "./swipe-mode.jsx";
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preact/hooks";
 import { Check, X } from "lucide-preact";
 import { api, isActive } from "./client.js";
@@ -102,6 +104,7 @@ function useAccount(initial, toast, edits, exit) {
         if (
           fresh.version !== prev.version ||
           fresh.hasCode !== prev.hasCode ||
+          JSON.stringify(fresh.tasks) !== JSON.stringify(prev.tasks) ||
           JSON.stringify(fresh.documents) !== JSON.stringify(prev.documents)
         )
           replace(fresh);
@@ -122,7 +125,7 @@ function useAccount(initial, toast, edits, exit) {
         // A closed session also invalidates a draft behind an employer form.
         if (data === "check") sync(true);
       };
-    const timer = setInterval(sync, 45000);
+    const timer = setInterval(sync, hosted ? 240000 : 45000);
     addEventListener("focus", sync);
     addEventListener("pageshow", sync);
     document.addEventListener("visibilitychange", sync);
@@ -137,6 +140,40 @@ function useAccount(initial, toast, edits, exit) {
       removeEventListener("beforeunload", leave);
     };
   }, []);
+  // Only poll while a job is active. Keep a later swipe or edit in place
+  // if a slower poll was started on the previous account version.
+  const running = user.tasks?.some((t) => t.status === "running");
+  useEffect(() => {
+    if (!running || initial.guest) return;
+    let done = false,
+      reading = false;
+    const check = async () => {
+      if (document.hidden || reading || pending.current || !isActive(initial)) return;
+      const started = current.current;
+      reading = true;
+      try {
+        const tasks = await api("applications");
+        if (
+          !done &&
+          current.current === started &&
+          !pending.current &&
+          JSON.stringify(tasks) !== JSON.stringify(started.tasks)
+        )
+          replace({ ...started, tasks });
+      } catch {
+        /* Reconnect at the next interval or focus. */
+      } finally {
+        reading = false;
+      }
+    };
+    const timer = setInterval(check, 3300);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      done = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [running]);
   return { user, save, mutate, saving, stale, setStale, replace };
 }
 
@@ -414,6 +451,7 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
             <View />
           </div>
         </main>
+        {!guest && <ApplicationSignal suppressed={!!msg} />}
         {msg && !msg.inDialog && (
           <div class={"toast" + (msg.error ? " bad" : "")} role={msg.error ? "alert" : "status"}>
             {!msg.error && <Check />}
@@ -436,7 +474,7 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
                   {user.username
                     ? "Sign back in as " + user.username + " to pick up where you left off."
                     : "Use your private access code to sign back in."}{" "}
-                  Saved jobs and drafts stay on this computer.
+                  Your saved jobs and drafts stay in your profile.
                 </p>
                 {edits.size > 0 && <p class="error-text">Unsaved notes and drafts will be lost.</p>}
                 <div class="actions">

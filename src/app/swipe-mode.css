@@ -1,0 +1,290 @@
+.swipe-mode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-left: auto;
+  padding: 0 15px;
+  height: 44px;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  border-radius: 30px;
+  white-space: nowrap;
+  font-weight: 570;
+  font-size: 14px;
+  flex-shrink: 0;
+  transition:
+    background 0.18s,
+    color 0.18s;
+}
+.swipe-mode svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.swipe-mode svg:last-child {
+  width: 13px;
+}
+.swipe-mode.on {
+  background: var(--ink);
+  color: white;
+  border-color: var(--ink);
+}
+.swipe-mode.on svg:first-child {
+  fill: currentColor;
+}
+.swipe-mode + .undo-pass {
+  margin-left: 0;
+}
+.swipe-picks {
+  display: grid;
+  gap: 8px;
+}
+.swipe-picks button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 13px;
+  align-items: center;
+  color: var(--ink);
+  background: white;
+  border: 1px solid var(--line);
+  text-align: left;
+  border-radius: 15px;
+  padding: 15px;
+}
+.swipe-picks strong {
+  display: block;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+.swipe-picks small,
+.swipe-disclosure {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.38;
+}
+.swipe-picks small {
+  margin-top: 3px;
+}
+.swipe-picks button[aria-pressed="true"] {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 0.5px var(--ink);
+}
+.swipe-picks i {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid #c6c6ca;
+}
+.swipe-picks i svg.lucide {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+.swipe-picks [aria-pressed="true"] i {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: white;
+}
+.app-signal {
+  position: fixed;
+  z-index: 31;
+  top: calc((var(--top) - 60px) / 2);
+  right: clamp(175px, 15vw, 260px);
+  display: flex;
+  align-items: center;
+  max-width: min(382px, calc(100vw - 28px));
+  padding: 4px 7px 4px 8px;
+  background: #18181a;
+  color: white;
+  border-radius: 42px;
+  box-shadow: 0 9px 30px #0002;
+  animation: app-expand 0.42s var(--ease) both;
+  transform-origin: 78% top;
+}
+.app-signal button:first-child {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  min-width: 0;
+  padding: 6px 11px;
+  color: inherit;
+}
+.app-signal button span {
+  display: block;
+  min-width: 0;
+}
+.app-signal strong,
+.app-signal small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.app-signal strong {
+  font-weight: 580;
+  font-size: 15px;
+}
+.app-signal small {
+  font-size: 13px;
+  color: #d1d1d6;
+  margin-top: 2px;
+}
+.app-signal .icon-btn {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  color: white;
+  background: #ffffff1e;
+  border: 0;
+}
+.app-signal svg.lucide {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.nav-item[data-running="true"] svg,
+.bell[data-running="true"] svg {
+  color: var(--accent);
+}
+.active-applications .option-row {
+  min-width: 0;
+  flex: 1;
+}
+.active-applications .option-row strong {
+  font-weight: 610;
+}
+.source-byline {
+  display: flex;
+  width: max-content;
+  margin: 6px auto 0;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.source-byline svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+@keyframes app-expand {
+  from {
+    transform: translateY(-18px) scale(0.76);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@media (hover: hover) {
+  .swipe-picks button:hover,
+  .swipe-mode:not(.on):hover {
+    background: var(--bg);
+    border-color: #b2b2b7;
+  }
+  .app-signal .icon-btn:hover {
+    background: #ffffff30;
+  }
+}
+@media (max-width: 1080px) {
+  .app-signal {
+    right: 14px;
+  }
+}
+@media (max-width: 779px) {
+  .deck-bar:has(.swipe-mode) .undo-pass {
+    font-size: 0;
+    gap: 0;
+    width: 42px;
+    padding: 0;
+    justify-content: center;
+  }
+  .swipe-mode {
+    height: 42px;
+    padding: 0 12px;
+    gap: 5px;
+    font-size: 14px;
+  }
+  .swipe-mode svg:last-child {
+    display: none;
+  }
+  .app-signal {
+    right: 14px;
+    left: 14px;
+    margin: auto;
+    transform-origin: 70% top;
+  }
+  .shell:has(.app-signal) > .top-bar > * {
+    visibility: hidden;
+  }
+  .app-signal button:first-child {
+    flex: 1;
+  }
+  .app-signal button:first-child span {
+    flex: 1;
+  }
+  .swipe-picks button {
+    padding: 12px;
+    gap: 10px;
+  }
+}
+@media (max-width: 390px) {
+  .deck-bar:has(.swipe-mode) .deck-count {
+    font-size: 12px;
+    min-width: 0;
+  }
+  .deck-bar:has(.swipe-mode) {
+    gap: 5px;
+  }
+  .swipe-mode {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 345px) {
+  .swipe-mode svg:first-child {
+    display: none;
+  }
+  .swipe-mode {
+    padding: 0 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-signal {
+    animation: none;
+  }
+}
+.source-issues {
+  font-size: 14px;
+  line-height: 1.35;
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.source-issues summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  width: fit-content;
+  max-width: 100%;
+}
+.source-issues svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.source-issues[open] svg.lucide {
+  transform: rotate(180deg);
+}
+.source-issues .hint {
+  margin-top: 5px;
+}
+.source-issues summary::-webkit-details-marker {
+  display: none;
+}

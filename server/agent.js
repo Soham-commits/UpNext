@@ -5,13 +5,16 @@ import { fieldPlan, identify } from "./form.js";
 import { portalTarget } from "../src/app/portal.js";
 
 const lifetime = 15 * 60_000;
-const stamp = (raw) => createHash("sha256").update(JSON.stringify(raw.fields)).digest("hex");
+const stamp = (raw) =>
+  createHash("sha256")
+    .update(JSON.stringify([raw.fields, !!raw.unsupported, !!raw.needsConsent]))
+    .digest("hex");
 const manualOnly = "Take control to change this field.";
 const expired = () => new Problem("This live form has closed. Open the application again.", 410);
 const checkForm = (message = "The portal changed. Review the form before continuing.") =>
   new Problem(message, 409);
 
-export function createAgent(store, { readBoard, openBrowser = openPortal } = {}) {
+export function createAgent(store, { readBoard, openBrowser = openPortal, verified } = {}) {
   const runs = new Map();
   function drop(run) {
     if (runs.get(run.token) !== run) return;
@@ -44,12 +47,15 @@ export function createAgent(store, { readBoard, openBrowser = openPortal } = {})
       throw expired();
     }
   }
-  async function boot(run, job, compact) {
+  async function boot(run, job, compact, checked) {
     try {
-      const current = await details(job.board, job.listingId, readBoard, {
-        fresh: true,
-        catalog: store.catalog,
-      });
+      const current =
+        checked ||
+        verified ||
+        (await details(job.board, job.listingId, readBoard, {
+          fresh: true,
+          catalog: store.catalog,
+        }));
       assertActive(run);
       const target = portalTarget(current);
       if (
@@ -85,6 +91,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal } = {})
     revision: run.revision,
     desktop: run.browser?.desktop,
     message: run.message,
+    ...(run.confirmed ? { confirmed: true } : {}),
   });
   async function snapshot(run) {
     assertActive(run);
@@ -194,12 +201,102 @@ export function createAgent(store, { readBoard, openBrowser = openPortal } = {})
         throw checkForm("This application was already attempted.");
       // Reserve before clicking. Never retry across network failures, browser
       // closes or server restarts. Only the user may mark the tracker Applied.
+      await store.persist?.();
       run.attempted = true;
       run.phase = "submitted";
-      await run.browser.submit();
+      run.confirmed = (await run.browser.submit()) === true;
     } else throw new Problem("Choose an available form action.");
   }
-  async function handle(owner, session, route, body) {
+  // Only the server-side queue can run this step. Never expose automatic
+  // review or a profile/document choice through the manual form routes.
+  async function prepare(owner, session, options, authorize = async () => {}) {
+    const { jobId, compact, policy } = options;
+    const initial = await handle(owner, session, "start", { jobId, compact }, true, options.verified);
+    const run = runs.get(initial.token);
+    await run.boot;
+    assertActive(run);
+    if (run.phase === "failed") throw new Problem(run.message, 409);
+    if (run.phase !== "ready" || run.busy) throw checkForm();
+    run.busy = true;
+    const needs = (message) => ({ ...state(run), message, filled: run.completed.size });
+    try {
+      await authorize();
+      const already = new Set();
+      const profile = store.get(owner).data.profile;
+      for (let i = 0; i < 30; i++) {
+        const raw = await run.browser.read();
+        assertActive(run);
+        if (raw.blocked)
+          return needs(
+            raw.blocked === "sign-in"
+              ? "Sign in on the employer’s site."
+              : "Complete the employer’s verification.",
+          );
+        const fields = fieldPlan(raw, profile, run.completed);
+        const field = fields.find(
+          (f) => !f.filled && (f.suggested || (f.type === "file" && policy.document)) && !already.has(f.id),
+        );
+        if (!field) break;
+        if (run.completed.has(field.id)) return needs("A field changed. Check your answers.");
+        already.add(field.id);
+        await authorize();
+        await answer(run, {
+          field: field.id,
+          action: field.type === "file" ? "attach" : "fill",
+          value: field.suggested?.value,
+          document: policy.document,
+          confirm: true,
+        });
+        run.revision++;
+        run.touched = Date.now();
+      }
+      const raw = await run.browser.read();
+      const fields = fieldPlan(raw, profile, run.completed);
+      run.phase = "manual";
+      run.revision++;
+      if (raw.blocked) return needs("The employer needs you to verify your identity.");
+      if (policy.mode !== "submit") return needs("Review your answers and submit when ready.");
+      // A choice, a preselected answer, an unidentified control or any
+      // unresolved requirement always needs a human. Never infer consent.
+      if (
+        !raw.canReview ||
+        raw.unsupported ||
+        raw.needsConsent ||
+        fields.length !== raw.fields.length ||
+        fields.some(
+          (f) =>
+            (f.required && !f.filled) ||
+            (f.filled && !f.confirmed) ||
+            ["checkbox", "radio", "select-one"].includes(f.type),
+        ) ||
+        !fields.some((f) => f.confirmed && f.current === profile.email && profile.email) ||
+        !fields.some(
+          (f) =>
+            f.confirmed &&
+            profile.name &&
+            (f.current === profile.name || f.current === profile.name.split(" ")[0]),
+        ) ||
+        (policy.document && !fields.some((f) => f.type === "file" && f.confirmed))
+      )
+        return needs("This form needs your review before it can be sent.");
+      await authorize();
+      const before = stamp(raw);
+      await act(run, { action: "review", revision: run.revision });
+      run.revision++;
+      if (!run.review || before !== run.review.hash) {
+        run.review = null;
+        return needs("The employer changed the form. Check your answers.");
+      }
+      return { ...state(run), filled: run.completed.size, review: run.review.id };
+    } catch (e) {
+      if (!active(run)) throw expired();
+      run.review = null;
+      return needs(e instanceof Problem ? e.message : "Check the form before continuing.");
+    } finally {
+      run.busy = false;
+    }
+  }
+  async function handle(owner, session, route, body, background = false, checked) {
     if (route === "start") {
       if (typeof body.jobId !== "string") throw new Problem("Choose an application.");
       const track = trackFor(owner, body.jobId);
@@ -211,7 +308,8 @@ export function createAgent(store, { readBoard, openBrowser = openPortal } = {})
         );
       for (const run of runs.values()) {
         if (run.owner !== owner) continue;
-        if (run.session === session && run.jobId === body.jobId && run.phase !== "failed")
+        if (run.jobId !== body.jobId && (background || run.background)) continue;
+        if (!background && run.session === session && run.jobId === body.jobId && run.phase !== "failed")
           return state(run);
         if (run.phase !== "failed" && !run.browser?.isClosed())
           throw checkForm("Close your other live form first.");
@@ -220,6 +318,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal } = {})
       if (runs.size >= 3) throw new Problem("Close an unused application window first.", 429);
       const run = {
         token: randomUUID(),
+        background,
         jobId: body.jobId,
         owner,
         session,
@@ -230,7 +329,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal } = {})
         completed: new Map(),
       };
       runs.set(run.token, run);
-      void boot(run, track.job, body.compact === true);
+      run.boot = boot(run, track.job, body.compact === true, checked);
       return state(run);
     }
     const run = runs.get(body.token);
@@ -271,6 +370,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal } = {})
   }
   return {
     handle,
+    prepare,
     stop,
     close() {
       clearInterval(cleaner);

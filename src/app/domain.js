@@ -1,4 +1,6 @@
 // This module is shared by the browser and the scheduled search worker.
+import { portalTarget } from "./portal.js";
+
 export const stages = [
   "Found",
   "Saved",
@@ -87,9 +89,98 @@ export const boards = {
   "recruitee:aidigital": "AI Digital",
   "recruitee:brainsquare": "Brainsquare",
   "recruitee:oneworks": "One Works",
+  gravitonresearchcapital: "Graviton Research Capital",
+  towerresearchcapital: "Tower Research Capital",
+  alphagrepsecurities: "AlphaGrep",
+  razorpaysoftwareprivatelimited: "Razorpay",
+  zscaler: "Zscaler",
+  purestorage: "Pure Storage",
+  fivetran: "Fivetran",
+  imc: "IMC Trading",
+  tripactions: "Navan",
+  agoda: "Agoda",
+  elastic: "Elastic",
+  aqr: "AQR Capital",
+  druva: "Druva",
+  coinbase: "Coinbase",
+  datadog: "Datadog",
+  worldquant: "WorldQuant",
+  sumologic: "Sumo Logic",
+  roblox: "Roblox",
+  launchdarkly: "LaunchDarkly",
+  "lever:mindtickle": "Mindtickle",
+  jfrog: "JFrog",
+  "ashby:anyscale": "Anyscale",
+  mixpanel: "Mixpanel",
+  figma: "Figma",
+  observeai: "Observe.AI",
+  anthropic: "Anthropic",
+  jumptrading: "Jump Trading",
+  newrelic: "New Relic",
+  waymo: "Waymo",
+  "ashby:temporal": "Temporal",
+  "ashby:amplitude": "Amplitude",
+  scaleai: "Scale AI",
+  duolingo: "Duolingo",
+  highradius: "HighRadius",
+  turing: "Turing",
+  "ashby:signoz": "SigNoz",
+  "ashby:plane": "Plane",
+  "ashby:tekion": "Tekion",
+  "ashby:atlan": "Atlan",
+  zuora: "Zuora",
+  contentstack: "Contentstack",
+  glance: "Glance",
+  commvault: "Commvault",
+  sigmoid: "Sigmoid",
+  samsara: "Samsara",
+  zetaglobal: "Zeta Global",
+  squarepointcapital: "Squarepoint Capital",
+  zenoti: "Zenoti",
+  nasdaq: "Nasdaq",
+  tenstorrent: "Tenstorrent",
+  netskope: "Netskope",
+  fastly: "Fastly",
+  adyen: "Adyen",
+  "ashby:zapier": "Zapier",
+  "lever:extremenetworks": "Extreme Networks",
+  binance: "Binance",
+  pubmatic: "PubMatic",
+  anaplan: "Anaplan",
+  appsflyer: "AppsFlyer",
+  bitgo: "BitGo",
+  "lever:pocketfm": "Pocket FM",
+  "ashby:gainsight": "Gainsight",
+  "lever:netomi": "Netomi",
+  "unstop:internships": "Unstop · Internships",
+  "unstop:jobs": "Unstop · Jobs",
+  "himalayas:india": "Himalayas · Remote internships in India",
+  "amazon:india": "Amazon · Internships in India",
+  "workable:innovaccer-analytics": "Innovaccer Analytics",
+  "workable:prox-works": "Proximity Works",
+  "lever:dnb": "Dun & Bradstreet",
+  kraftonindia: "KRAFTON India",
+  "ashby:smallest": "Smallest AI",
+  "smartrecruiters:ixigo": "ixigo",
+  "smartrecruiters:averydennison": "Avery Dennison",
+  "smartrecruiters:experian": "Experian",
+  "smartrecruiters:nielseniq": "NielsenIQ",
+  "smartrecruiters:syngentagroup": "Syngenta Group",
+  "smartrecruiters:ubisoft2": "Ubisoft",
+  "smartrecruiters:ramboll3": "Ramboll",
+  "smartrecruiters:turnertownsend": "Turner & Townsend",
+  "smartrecruiters:assystem": "Assystem",
+  "smartrecruiters:hmgroup": "H&M Group",
+  "smartrecruiters:accorcorpo": "Accor",
+  "smartrecruiters:boschgroup": "Bosch Group",
+  "smartrecruiters:eurofins": "Eurofins",
+  "smartrecruiters:accorhotel": "AccorHotel",
 };
-export const maxBoards = 100;
+export const maxBoards = 200;
 export const providers = {
+  unstop: "Unstop",
+  himalayas: "Himalayas",
+  amazon: "Amazon Jobs",
   greenhouse: "Greenhouse",
   lever: "Lever",
   ashby: "Ashby",
@@ -153,7 +244,8 @@ export const initialPrefs = {
   type: "",
   start: "",
   confirmedStart: false,
-  boardVersion: 3,
+  inApp: false,
+  boardVersion: 5,
   graduation: "",
   postedWithin: "",
   company: "",
@@ -222,18 +314,39 @@ export function canonical(value) {
   url.searchParams.sort();
   return url.href.replace(/\/$/, "");
 }
+// Employers often syndicate the same internship to several boards or
+// reissue an ID. Group only when the employer, role and location all match.
+// A single title alone is never an identity for a posting.
+export function openingKey(job) {
+  if (!job.company || !job.location || !job.title) return "";
+  const employer = normalized(job.company)
+    .replace(/\b(?:pvt|private|ltd|limited|inc|llc|llp|incorporated)\b/g, "")
+    .replace(/\s+/g, "");
+  const region = cityName(job.location)
+    .replace(/\b(?:remote|work from home|on site|hybrid)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const place = region.replace(/\s+india$/, "").trim() || region;
+  const role = normalized(job.title).replace(/\binternships?\b/g, "intern");
+  if (!employer || !role || !place) return "";
+  return JSON.stringify([employer, role, place, job.type || ""]);
+}
 export function sameJob(a, b) {
   return !!(
     (a.id && a.id === b.id) ||
+    (openingKey(a) && openingKey(a) === openingKey(b)) ||
     (a.url && b.url && canonical(a.url) && canonical(a.url) === canonical(b.url))
   );
 }
 export function uniqueJobs(items) {
   const ids = new Set(),
+    keys = new Set(),
     urls = new Set();
   return items.filter((job) => {
     const url = canonical(job.url);
-    if (ids.has(job.id) || (url && urls.has(url))) return false;
+    const key = openingKey(job);
+    if (ids.has(job.id) || (url && urls.has(url)) || (key && keys.has(key))) return false;
+    if (key) keys.add(key);
     ids.add(job.id);
     if (url) urls.add(url);
     return true;
@@ -281,6 +394,7 @@ export function searchFromUrl(prefs, search) {
   if (params.has("type") && ["", ...jobTypes].includes(params.get("type"))) next.type = params.get("type");
   if (arrangements.includes(params.get("mode"))) next.mode = params.get("mode");
   if (validWindow(params.get("postedWithin"))) next.postedWithin = params.get("postedWithin");
+  if (params.get("inApp") === "1") next.inApp = true;
   if (params.has("location")) next.location = trim(params.get("location")).slice(0, 120);
   if (params.has("role")) next.role = trim(params.get("role")).slice(0, 160);
   if (validMonth(params.get("start"))) next.start = params.get("start");
@@ -317,6 +431,7 @@ export function matchingRole(job, role) {
   });
 }
 export function filterJob(job, q, now = Date.now()) {
+  if (q.inApp && !portalTarget(job)) return false;
   if (q.confirmedStart && q.start && job.startMonth !== q.start) return false;
   if (q.graduation && job.requiredYear && q.graduation !== job.requiredYear) return false;
   if (validWindow(q.postedWithin)) {
@@ -469,7 +584,32 @@ export function dateText(value, options = { month: "short", day: "numeric", year
 export function reminders(tracks) {
   return tracks.filter((t) => t.reminder).sort((a, b) => a.reminder.localeCompare(b.reminder));
 }
-export function inbox(data) {
+export function taskNotice(data, task) {
+  if (!task || task.status === "running") return null;
+  const track = data.tracks.find((t) => t.job.id === task.job && t.stage === "Preparing");
+  if (!track) return null;
+  const id = "application-" + task.task + "-" + task.status;
+  const manual = ["needs", "attempted"].includes(task.status);
+  const title =
+    task.status === "confirmed"
+      ? "Confirmation at "
+      : task.status === "stopped"
+        ? "Stopped at "
+        : task.status === "attempted"
+          ? "Check submission at "
+          : "Your turn at ";
+  return {
+    id,
+    title: title + track.job.company,
+    body: track.job.title + " · " + task.message,
+    at: new Date(task.updated).toISOString(),
+    job: task.job,
+    manual,
+    read: !!data.seenApplications?.includes(id),
+    to: "apply/" + task.job,
+  };
+}
+export function inbox(data, tasks = []) {
   const due = reminders(data.tracks)
     .filter((t) => t.reminder <= dateKey())
     .map((t) => ({
@@ -480,7 +620,8 @@ export function inbox(data) {
       read: t.seenReminder === t.reminder,
       at: t.reminder,
     }));
-  return [...due, ...data.notices];
+  const updates = tasks.map((t) => taskNotice(data, t)).filter(Boolean);
+  return [...due, ...[...updates, ...data.notices].sort((a, b) => b.at.localeCompare(a.at))];
 }
 export const searchLabel = (q) =>
   [
@@ -490,6 +631,7 @@ export const searchLabel = (q) =>
     q.mode,
     q.confirmedStart && q.start ? "Starts " + monthName(q.start) : monthName(q.start),
     postingWindows[q.postedWithin],
+    q.inApp && "In-app forms",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -508,6 +650,14 @@ export function portals(q) {
       "Naukri",
       `https://www.naukri.com/${keywords ? slug(keywords) + "-" : ""}jobs${q.location ? "-in-" + slug(q.location) : ""}`,
     ],
+    [
+      "Internshala",
+      !q.role && (!q.location || /^india$/i.test(q.location))
+        ? "https://internshala.com/internships/"
+        : `https://internshala.com/internships/${q.role ? slug(q.role) + "-" : ""}internship${q.location && !/^india$/i.test(q.location) ? "-in-" + slug(q.location) : ""}/`,
+    ],
+    ["AICTE", `https://internship.aicte-india.org/internships?q=${role}`],
     ["Wellfound", `https://wellfound.com/jobs?query=${role}`],
+    ["National Career Service", "https://www.ncs.gov.in/"],
   ];
 }

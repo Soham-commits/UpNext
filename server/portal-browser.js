@@ -20,6 +20,9 @@ const assets = new Set([
   "www.google.com",
   "challenges.cloudflare.com",
 ]);
+export const portalHosts = (target) => [
+  ...new Set([target.hostname, ...assets, "hcaptcha.com", "*.hcaptcha.com", "*.cdn.greenhouse.io"]),
+];
 function samePosting(target, url) {
   if (
     target.pathname === "/embed/job_app" &&
@@ -54,6 +57,15 @@ async function launchBrowser(headless) {
     ({ chromium } = await import("playwright-core"));
   } catch {
     throw new Problem("The browser component is missing. Reinstall UpNext to use the live form.", 503);
+  }
+  if (headless && process.env.UPNEXT_CHROMIUM) {
+    const browser = await chromium.launch({
+      executablePath: process.env.UPNEXT_CHROMIUM,
+      headless: true,
+      chromiumSandbox: true,
+      timeout: 12000,
+    });
+    return { browser, label: "Chromium" };
   }
   for (const channel of ["chrome", "msedge", undefined]) {
     try {
@@ -289,11 +301,23 @@ export async function openPortal(targetUrl, options = {}) {
         native = show;
       },
       async submit() {
-        // A single manual click, only after the server checks a one-time
-        // confirmation for this exact visit. No scheduled action calls this.
+        // One click after a server-side reservation and a matching review.
+        // A failed or ambiguous response is never an instruction to retry.
         attached();
         finishing = true;
         await button().click({ timeout: 5000 });
+        try {
+          await page
+            .getByText(
+              /^(?:application (?:successfully )?(?:submitted|received)|thank you for (?:your application|applying)|we (?:have |’ve )?received your application)[.!\s]*$/i,
+            )
+            .first()
+            .waitFor({ state: "visible", timeout: 4500 });
+          attached();
+          return !(await button().isVisible());
+        } catch {
+          return false;
+        }
       },
     };
   } catch (e) {

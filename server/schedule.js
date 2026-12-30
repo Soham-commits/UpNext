@@ -3,6 +3,7 @@ import {
   makeTrack,
   sameJob,
   canonical,
+  openingKey,
   notice,
   applyNotice,
   plural,
@@ -68,17 +69,24 @@ export async function runSearch(r, search = collectJobs, passed = [], tracks = [
   try {
     const { jobs, failed } = await search(r.query);
     const hidden = new Set(passed);
-    const trackedLinks = new Set();
+    const trackedLinks = new Set(),
+      trackedKeys = new Set();
     const automate = r.action === "save" || r.action === "prepare";
     if (automate) {
       for (const { job } of tracks) {
         hidden.add(job.id);
+        if (openingKey(job)) trackedKeys.add(openingKey(job));
         const url = canonical(job.url);
         if (url) trackedLinks.add(url);
       }
     }
     const available = jobs.filter((job) => {
-      if (hidden.has(job.id) || (trackedLinks.size && trackedLinks.has(canonical(job.url)))) return false;
+      if (
+        hidden.has(job.id) ||
+        trackedKeys.has(openingKey(job)) ||
+        (trackedLinks.size && trackedLinks.has(canonical(job.url)))
+      )
+        return false;
       if (automate && r.query.graduation && job.requiredYear && job.requiredYear !== r.query.graduation)
         return false;
       return true;

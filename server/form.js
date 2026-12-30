@@ -195,7 +195,11 @@ export function inspectForm() {
       !el.matches(":disabled,[aria-disabled=true]") &&
       /^submit (?:my |your )?application$/i.test((el.innerText || el.value || "").trim()),
   );
-  return { fields, unsupported, canReview: submit.length === 1 };
+  const needsConsent =
+    /\bby (?:clicking|selecting|submitting|applying)|\bi (?:agree|certify|acknowledge|consent|accept|authorize)\b|\b(?:terms of (?:service|use)|declaration of accuracy)\b/i.test(
+      document.body?.innerText || "",
+    );
+  return { fields, unsupported, needsConsent, canReview: submit.length === 1 };
 }
 
 export function identify(field) {

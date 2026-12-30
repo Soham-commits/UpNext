@@ -496,11 +496,16 @@ export function JobDetail() {
     save,
     saving,
     autoOpenForm,
+    user,
   } = useApp();
   const base = jobById(arg);
   const reference =
     base?.board && base.listingId
-      ? { board: base.board, id: base.listingId }
+      ? {
+          board: base.board,
+          id: base.listingId,
+          ...(base.board === "himalayas:india" ? { hint: base.url } : {}),
+        }
       : !base && listingReference(arg);
   const [full, put] = useState(null),
     [issue, fail] = useState(""),
@@ -553,7 +558,17 @@ export function JobDetail() {
     url = webLink(job.url),
     ageNote = postingAgeNote(job);
   const eligible = item?.stage === "Preparing" && !item?.history.some((h) => h.stage === "Applied");
-  const canOpen = eligible && !expired && !!portalTarget(item.job);
+  const task = user.tasks?.find((t) => t.job === item?.job.id);
+  const guarded = task && ["confirmed", "attempted", "running"].includes(task.status);
+  const canOpen = eligible && !expired && !guarded && !!portalTarget(item.job);
+  const sourceName =
+    job.source === "Himalayas" ? (
+      <a href={url} class="text-link" target="_blank" rel="noopener noreferrer">
+        Himalayas <ArrowUpRight />
+      </a>
+    ) : (
+      job.source
+    );
   const letters = data.letters.filter((l) => l.jobId === job.id);
   const previous = back.split("/")[0] || "jobs";
   return (
@@ -574,7 +589,7 @@ export function JobDetail() {
           <header class="application-head">
             <div>
               <span class="muted">
-                {job.company} · {job.source}
+                {job.company} · {sourceName}
               </span>
               <h1>{job.title}</h1>
             </div>
@@ -585,7 +600,17 @@ export function JobDetail() {
               {item && <Stage item={item} />}
             </div>
           </header>
-          {canOpen ? (
+          {guarded ? (
+            <section class="panel agent-start">
+              <div role="status">
+                <h2>{task.status === "running" ? "Working on your application" : "Check the result"}</h2>
+                <p class="hint">{task.message}</p>
+              </div>
+              <Button kind="outline" href="#notifications">
+                Notifications
+              </Button>
+            </section>
+          ) : canOpen ? (
             <LiveApplication key={job.id} item={item} job={job} autoOpen={autoOpenForm} />
           ) : eligible && !expired && url ? (
             <section class="panel agent-start" aria-label="Employer application">
@@ -617,7 +642,7 @@ export function JobDetail() {
                     {job.company}
                     <small>
                       {job.publishedBy ? "Via " + job.publishedBy + " · " : ""}
-                      {job.source}
+                      {sourceName}
                     </small>
                   </span>
                 </div>

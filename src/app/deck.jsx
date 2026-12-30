@@ -1,3 +1,5 @@
+import { portalTarget } from "./portal.js";
+import { SwipeMode } from "./swipe-mode.jsx";
 import { useState, useRef, useEffect, useLayoutEffect } from "preact/hooks";
 import {
   ArrowUpRight,
@@ -89,7 +91,8 @@ export function DeckHeader({
     criteria.postedWithin ||
     criteria.company ||
     criteria.terms ||
-    criteria.minPay;
+    criteria.minPay ||
+    criteria.inApp;
   const time =
     checkedAt && new Date(checkedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return (
@@ -137,6 +140,7 @@ export function DeckHeader({
             </>
           )}
         </span>
+        <SwipeMode />
         <UndoPass id={lastPass} />
         <IconButton
           icon={RefreshCw}
@@ -272,7 +276,7 @@ function useDetails(job) {
         try {
           const full = await api(
             "details",
-            { board: job.board, id: job.listingId },
+            { board: job.board, id: job.listingId, hint: job.url },
             { signal: controller.signal },
           );
           if (!controller.signal.aborted) show({ id: job.id, job: full });
@@ -301,7 +305,8 @@ function useDetails(job) {
 }
 
 export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
-  const { openJob, save, saving, track, toast, guest } = useApp();
+  const { openJob, save, saving, track, toast, guest, data, q, mutate } = useApp();
+  const background = !guest && ["fill", "submit"].includes(data.automation?.mode);
   const [flight, hold] = useState(null);
   const busy = useRef(false),
     mounted = useRef(true);
@@ -309,6 +314,7 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
   const job = visible[0];
   const preview = useDetails(job);
   const full = preview.job || job;
+  const needsPortal = background && !portalTarget(full);
   const details = () => openJob(full);
   const locked = !!flight || saving;
   const { stack, handlers, reset, drag } = useSwipe(job?.id, locked, choose, details);
@@ -332,7 +338,19 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
     hold(visible);
     const update =
       choice === "apply"
-        ? save((d) => startApplication(d, full))
+        ? background
+          ? mutate((user) =>
+              api("applications", {
+                query: q,
+                job: full,
+                version: user.version,
+                compact: innerWidth < 780,
+                mode: data.automation.mode,
+                document: data.automation.document,
+                confirm: true,
+              }),
+            )
+          : save((d) => startApplication(d, full))
         : choice === "save"
           ? track(job)
           : save((d) => passJob(d, job));
@@ -341,7 +359,7 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
     animation?.cancel();
     hold(null);
     busy.current = false;
-    if (ok && choice === "apply") {
+    if (ok && choice === "apply" && !background) {
       openJob(full, true);
       return;
     }
@@ -454,13 +472,32 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
           </Button>
         </div>
         <p class="gesture-hint hint">
-          <span class="for-touch">Swipe left to pass, right to draft. Tap for details.</span>
+          <span class="for-touch">
+            {needsPortal
+              ? "Swipe right to queue. Finish on the employer’s site."
+              : background
+                ? data.automation.mode === "fill"
+                  ? "Swipe right to fill. Review from the bell."
+                  : "Swipe right to auto apply. Tap for details."
+                : "Swipe left to pass, right to draft. Tap for details."}
+          </span>
           <span class="for-desk">
             {guest
               ? "Sign in to prepare a draft, or open a card to apply directly."
-              : "Apply opens a draft for review."}
+              : needsPortal
+                ? "Apply queues a reminder to finish on the employer’s site."
+                : background
+                  ? data.automation.mode === "fill"
+                    ? "Apply fills the form for review."
+                    : "Apply can submit this form automatically."
+                  : "Apply opens a draft for review."}
           </span>
         </p>
+        {job.source === "Himalayas" && (
+          <a class="source-byline" target="_blank" rel="noopener noreferrer" href={job.url}>
+            Remote job via Himalayas <ArrowUpRight />
+          </a>
+        )}
         <div class="only-reader" role="status">
           {job.title + " at " + job.company + ". " + (job.location || "")}
         </div>

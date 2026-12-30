@@ -1,3 +1,4 @@
+import { hosted } from "./environment.js";
 import { useState, useRef, useEffect } from "preact/hooks";
 import {
   ArrowLeft,
@@ -342,7 +343,9 @@ export function Onboarding({ enter, destination, browse, setupPrefs, legacy }) {
             ) : (
               <p class="under-step">
                 <ShieldCheck />
-                Saved locally with your own sign-in
+                {hosted
+                  ? "Encrypted on the server and available across devices"
+                  : "Saved locally with your own sign-in"}
               </p>
             )}
           </form>

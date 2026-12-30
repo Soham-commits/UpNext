@@ -59,6 +59,7 @@ export async function deliver(
       "This message was sent or may still be in transit. Check your Sent folder before taking any further action.",
       409,
     );
+  await store.persist?.();
   const mail = make(email, trim(password).replaceAll(" ", ""));
   try {
     await mail.sendMail({

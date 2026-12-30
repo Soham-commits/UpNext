@@ -99,45 +99,58 @@ export function JobCard({ job, art }) {
     </article>
   );
 }
+function Credit({ jobs }) {
+  return jobs.some((j) => j.source === "Himalayas") ? (
+    <a class="source-byline" href="https://himalayas.app/" target="_blank" rel="noopener noreferrer">
+      Remote listings via Himalayas <ArrowUpRight />
+    </a>
+  ) : null;
+}
 export function JobList({ jobs, illustrated = false }) {
   const { openJob } = useApp();
   if (illustrated) {
     const art = assignArt(jobs);
     return (
-      <div class="job-grid">
-        {jobs.map((j) => (
-          <JobCard key={j.id} job={j} art={art.get(j.id)} />
-        ))}
-      </div>
+      <>
+        <div class="job-grid">
+          {jobs.map((j) => (
+            <JobCard key={j.id} job={j} art={art.get(j.id)} />
+          ))}
+        </div>
+        <Credit jobs={jobs} />
+      </>
     );
   }
   return (
-    <div class="panel list-panel">
-      {jobs.map((j) => (
-        <div class="job-row" key={j.id}>
-          <button class="open-listing" onClick={() => openJob(j)}>
-            <Cover job={j} small />
-            <div class="job-name">
-              <strong>{j.title}</strong>
-              <small>
-                {[
-                  j.company,
-                  j.location,
-                  j.mode && !j.location?.includes(j.mode) ? j.mode : "",
-                  timeSince(j),
-                  j.requiredYear && j.requiredYear + " grads only",
-                  j.immediate && "Immediate start",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </small>
-            </div>
-            {j.source && <span class="source-name">{monthName(j.startMonth) || j.source}</span>}
-          </button>
-          <Save job={j} />
-        </div>
-      ))}
-    </div>
+    <>
+      <div class="panel list-panel">
+        {jobs.map((j) => (
+          <div class="job-row" key={j.id}>
+            <button class="open-listing" onClick={() => openJob(j)}>
+              <Cover job={j} small />
+              <div class="job-name">
+                <strong>{j.title}</strong>
+                <small>
+                  {[
+                    j.company,
+                    j.location,
+                    j.mode && !j.location?.includes(j.mode) ? j.mode : "",
+                    timeSince(j),
+                    j.requiredYear && j.requiredYear + " grads only",
+                    j.immediate && "Immediate start",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </div>
+              {j.source && <span class="source-name">{monthName(j.startMonth) || j.source}</span>}
+            </button>
+            <Save job={j} />
+          </div>
+        ))}
+      </div>
+      <Credit jobs={jobs} />
+    </>
   );
 }
 export function External({ query }) {
@@ -254,7 +267,7 @@ function FilterPanel({ filters, set, apply, clear, saveSearch }) {
   );
 }
 export function Jobs() {
-  const { guest, open, data, save, q, setQ, feed, setFeed, startSearch, saving } = useApp();
+  const { guest, open, data, save, q, setQ, feed, setFeed, startSearch, saving, toast } = useApp();
   const cards = data.jobView !== "list";
   const [filters, set] = useState(q),
     [criteria, used] = useState(q);
@@ -269,7 +282,7 @@ export function Jobs() {
   const controller = useRef(null);
   const hasResults = JSON.stringify(q) === JSON.stringify(feed?.query);
   const previousQuery = useRef(null);
-  async function run(params, refresh = false) {
+  async function run(params, refresh = false, manual = false) {
     controller.current?.abort();
     const c = new AbortController();
     controller.current = c;
@@ -298,7 +311,21 @@ export function Jobs() {
           },
         },
       );
-      if (!c.signal.aborted) setFeed({ ...result, query: params, offset: result.jobs.length });
+      if (!c.signal.aborted) {
+        setFeed({ ...result, query: params, offset: result.jobs.length });
+        if (manual && hasResults && feed) {
+          const seen = new Set(feed.jobs.map((j) => j.id));
+          const fresh = result.jobs.filter((j) => !seen.has(j.id)).length;
+          const unavailable = (result.failed?.length || 0) + (result.partial?.length || 0);
+          toast(
+            fresh
+              ? plural(fresh, "opening") + " new to these results"
+              : unavailable
+                ? "No new results from responding sources"
+                : "Checked again. No new matches.",
+          );
+        }
+      }
     } catch (e) {
       if (!c.signal.aborted && e.name !== "AbortError") {
         setFeed(null);
@@ -400,6 +427,7 @@ export function Jobs() {
     "start",
     "graduation",
     "postedWithin",
+    "inApp",
   ].filter((k) => filters[k]).length;
   async function saveSearch(e) {
     e.preventDefault();
@@ -424,18 +452,17 @@ export function Jobs() {
     save((d) => ({ ...d, passed: d.passed.filter((id) => !relevant.has(id)) }));
   }
   const names = (sources) => sources.map((key) => boards[key] || key).join(", ");
-  const problems = hasResults && (
-    <>
-      {!!feed.failed?.length && (
-        <p class="hint">These boards didn’t respond. Results exclude {names(feed.failed)}.</p>
-      )}
+  const unavailable = (feed?.failed?.length || 0) + (feed?.partial?.length || 0);
+  const problems = hasResults && unavailable > 0 && (
+    <details class="source-issues">
+      <summary>
+        {plural(unavailable, "source")} returned incomplete results <ChevronDown />
+      </summary>
+      {!!feed.failed?.length && <p class="hint">No response from {names(feed.failed)}.</p>}
       {!!feed.partial?.length && (
-        <p class="hint">
-          Only posting summaries were available for some roles at {names(feed.partial)}. Details may be
-          missing.
-        </p>
+        <p class="hint">Some postings or details were unavailable from {names(feed.partial)}.</p>
       )}
-    </>
+    </details>
   );
   const placeholder =
     loading || (!hasResults && !error) ? (
@@ -479,7 +506,7 @@ export function Jobs() {
             criteria={criteria}
             count={deck.length + remaining}
             loading={loading}
-            refresh={() => run(criteria, true)}
+            refresh={() => run(criteria, true, true)}
             filters={filterDialog}
             saveSearch={saveDialog}
             lastPass={lastPass}
@@ -543,7 +570,7 @@ export function Jobs() {
                 <button
                   type="button"
                   class="text-link"
-                  onClick={() => run(criteria, true)}
+                  onClick={() => run(criteria, true, true)}
                   disabled={loading}
                 >
                   {loading ? "Checking openings…" : "Refresh openings"}
@@ -613,7 +640,7 @@ export function Jobs() {
                 </dl>
                 <details class="disclosure">
                   <summary>
-                    {feed?.boardCount || criteria.sources.length} company boards <ChevronDown />
+                    {feed?.boardCount || criteria.sources.length} selected sources <ChevronDown />
                   </summary>
                   <p class="hint">{names(criteria.sources)}</p>
                 </details>

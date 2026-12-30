@@ -70,11 +70,11 @@ export function smartEntry(item, slug) {
 
 // SmartRecruiters returns a short index. Follow offsets on the same
 // trusted API host only. Don't silently return an incomplete board.
-export async function smartPages(base, request) {
+export async function smartPages(base, request, inIndia = false) {
   const items = [];
   const seen = new Set();
   for (let page = 0; page < 15; page++) {
-    const feed = await request(base + "?limit=100&offset=" + items.length);
+    const feed = await request(base + "?limit=100&offset=" + items.length + (inIndia ? "&country=in" : ""));
     if (
       !Array.isArray(feed.content) ||
       !Number.isSafeInteger(feed.totalFound) ||

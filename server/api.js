@@ -1,3 +1,4 @@
+import { enqueue } from "./queue.js";
 import { createAgent } from "./agent.js";
 import { createIdentity, authenticate, changePassword } from "./accounts.js";
 import { hash, openStore } from "./store.js";
@@ -6,7 +7,7 @@ import { details, findJobs, github, parseListing, Problem } from "./sources.js";
 import { assist, deliver } from "./providers.js";
 import { blank } from "../src/app/domain.js";
 
-async function bodyOf(req) {
+export async function bodyOf(req) {
   if (req.method === "GET") return {};
   if (
     req.headers["x-upnext"] !== "workspace" ||
@@ -26,16 +27,22 @@ async function bodyOf(req) {
     throw new Problem("Invalid data.");
   }
 }
-export function createApi({ directory, clock = true, readBoard, openBrowser } = {}) {
-  const store = openStore(directory);
+export function createApi({
+  directory,
+  clock = true,
+  readBoard,
+  openBrowser,
+  hosted,
+  store = openStore(directory),
+} = {}) {
   const worker = scheduler(store);
-  const agent = createAgent(store, { readBoard, openBrowser });
-  const requests = new Map();
+  const agent = hosted?.agent?.(store) || createAgent(store, { readBoard, openBrowser });
+  const requests = hosted?.limits || new Map();
   let busy = false,
     closing = false,
     active = 0;
   function closeIfIdle() {
-    if (closing && !active && !busy) store.close();
+    if (closing && !active && !busy) return store.close();
   }
   async function refresh() {
     if (busy || closing) return;
@@ -46,6 +53,17 @@ export function createApi({ directory, clock = true, readBoard, openBrowser } = 
       busy = false;
       closeIfIdle();
     }
+  }
+  function background(work) {
+    if (hosted) {
+      hosted.background(work);
+      return;
+    }
+    active++;
+    work.finally(() => {
+      active--;
+      closeIfIdle();
+    });
   }
   const timer = clock && setInterval(refresh, 30000);
   if (timer) {
@@ -66,9 +84,9 @@ export function createApi({ directory, clock = true, readBoard, openBrowser } = 
       closing = true;
       clearInterval(timer);
       agent.close();
-      closeIfIdle();
+      return closeIfIdle();
     },
-    handle: async (req, res, next) => {
+    handle: async (req, res, next, supplied) => {
       if (!req.url.startsWith("/api/")) return next();
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.setHeader("X-Content-Type-Options", "nosniff");
@@ -82,12 +100,12 @@ export function createApi({ directory, clock = true, readBoard, openBrowser } = 
           (req.headers.origin && ![`https://${host}`, `http://${host}`].includes(req.headers.origin))
         )
           throw new Problem("Use the same UpNext site.", 403);
-        const secure = req.socket.encrypted || process.env.UPNEXT_HTTPS === "1";
+        const secure = !!hosted || req.socket.encrypted || process.env.UPNEXT_HTTPS === "1";
         const route = req.method + " " + req.url.split("?")[0].slice(5);
-        const remote = req.socket.remoteAddress;
+        const remote = hosted?.address || req.socket.remoteAddress;
         limit(remote, 300);
         if (req.headers["x-upnext"] !== "workspace") throw new Problem("Open this in UpNext.", 403);
-        const body = await bodyOf(req);
+        const body = supplied ?? (await bodyOf(req));
         // A tab selects exactly one HttpOnly cookie. No session token enters
         // JavaScript, a link, a document URL or the workspace JSON.
         const selector = req.headers["x-upnext-session"] || "";
@@ -141,6 +159,7 @@ export function createApi({ directory, clock = true, readBoard, openBrowser } = 
             catalog,
             fresh: route === "POST inspect",
             slug: route === "POST inspect" ? listing.slug : undefined,
+            hint: route === "POST inspect" ? listing.path : listing.hint,
           });
           return send(catalog.seal(job));
         }
@@ -182,14 +201,69 @@ export function createApi({ directory, clock = true, readBoard, openBrowser } = 
           const { total } = await findJobs({ sources: [body.key] }, readBoard, { catalog: store.catalog });
           return send({ total });
         }
-        if (route.startsWith("POST agent/")) {
+        const canBrowse = hosted
+          ? !!hosted.agent
+          : /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) &&
+            ["::1", "127.0.0.1", "::ffff:127.0.0.1"].includes(remote);
+        if (route === "GET applications") return send(store.tasks(id));
+        if (route === "POST applications/cancel") {
+          const task = typeof body.jobId === "string" && store.task(id, body.jobId);
           if (
-            !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ||
-            !["::1", "127.0.0.1", "::ffff:127.0.0.1"].includes(remote)
+            !task ||
+            task.task !== body.task ||
+            task.status !== "running" ||
+            store.attempted(id, body.jobId)
           )
-            throw new Problem("Open UpNext locally to use the live browser.", 403);
+            throw new Problem("This application has already moved on. Check notifications.", 409);
+          store.setTask(id, {
+            ...task,
+            updated: Date.now(),
+            status: "stopped",
+            message: "Stopped. Check your draft before continuing.",
+          });
+          return send(store.get(id));
+        }
+        if (route === "POST applications") {
+          if (!canBrowse) throw new Problem("Open UpNext locally to use the live browser.", 403);
+          limit(id + route, 12);
+          const result = await enqueue({
+            store,
+            agent,
+            hosted,
+            readBoard,
+            background,
+            owner: id,
+            session: selector,
+            key,
+            body,
+          });
+          return send(result);
+        }
+        if (route.startsWith("POST agent/")) {
+          if (!canBrowse) throw new Problem("Open UpNext locally to use the live browser.", 403);
           const action = route.slice("POST agent/".length);
           limit(id + route, action === "start" ? 12 : 150);
+          if (!["start", "status", "stop", "action"].includes(action))
+            throw new Problem("Unknown form request.", 404);
+          if (action === "start" && typeof body.jobId === "string") {
+            const task = store.task(id, body.jobId);
+            if (task?.status === "running" && Date.now() - task.updated < 180000)
+              throw new Problem("UpNext is still working on this form. Check Notifications.", 409);
+            if (
+              task?.session === selector &&
+              task.status === "needs" &&
+              task.token &&
+              !store.attempted(id, body.jobId)
+            ) {
+              try {
+                const view = await agent.handle(id, selector, "status", { token: task.token });
+                if (store.user(key) !== id) throw new Problem("Your session ended.", 401);
+                return send(view);
+              } catch (e) {
+                if (e.status !== 410) throw e;
+              }
+            }
+          }
           const result = await agent.handle(id, selector, action, body);
           if (store.user(key) !== id) throw new Problem("Your session ended.", 401);
           return send(result);
@@ -206,22 +280,22 @@ export function createApi({ directory, clock = true, readBoard, openBrowser } = 
         if (route === "POST password") {
           limit(remote + ":auth", 15);
           await changePassword(store, id, key, body);
-          agent.stop(id);
+          await agent.stop(id);
           return send({ changed: true });
         }
         if (route === "PUT state")
           return send(store.save(id, body.data, body.version, { fromClient: true }));
         if (route === "POST code") {
-          agent.stop(id);
+          await agent.stop(id);
           return send({ code: store.code(id, key) });
         }
         if (route === "POST logout" || route === "DELETE session") {
           if (route === "DELETE session") {
             if (body.confirm !== true) throw new Problem("Confirm workspace deletion first.");
-            agent.stop(id);
+            await agent.stop(id);
             store.remove(id);
           } else {
-            agent.stop(id, selector);
+            await agent.stop(id, selector);
             store.signout(key);
           }
           res.setHeader("Set-Cookie", cookie(selector, ""));

@@ -1,3 +1,4 @@
+import { uploadMB } from "./environment.js";
 import { useState, useRef, useEffect, useId, useContext } from "preact/hooks";
 import { createContext } from "preact";
 import {
@@ -349,7 +350,7 @@ export function Upload({ file, onChange, onBusy, onError }) {
       {busy ? <LoaderCircle class="spin" /> : <CloudUpload />}
       <span>
         {busy ? "Reading your résumé…" : "Upload a résumé"}
-        <small>PDF, DOCX or TXT · up to 5 MB</small>
+        <small>PDF, DOCX or TXT · up to {uploadMB} MB</small>
       </span>
       <input
         aria-label="Upload a résumé"
@@ -524,6 +525,15 @@ export function SearchFields({ value: q, set, short = false, advanced = false, w
           {...bind("postedWithin")}
         />
       )}
+      {!short && (
+        <CheckField
+          checked={!!(within?.inApp || q.inApp)}
+          disabled={!!within?.inApp}
+          onChange={(inApp) => set({ ...q, inApp })}
+        >
+          Only show forms UpNext can help fill
+        </CheckField>
+      )}
       {advanced && <AdvancedFilters value={q} set={set} />}
     </>
   );
@@ -576,7 +586,7 @@ export function BoardProgress({ progress, small = false }) {
     <div class={"board-progress" + (small ? " compact-progress" : " loading")}>
       <div>
         <div class="split">
-          <span>{total && completed === total ? "Matching roles" : "Checking company boards"}</span>
+          <span>{total && completed === total ? "Matching roles" : "Checking job sources"}</span>
           {total ? (
             <span aria-hidden="true">
               {completed} / {total}
@@ -585,7 +595,7 @@ export function BoardProgress({ progress, small = false }) {
             <LoaderCircle class="spin" />
           )}
         </div>
-        {total > 0 && <progress aria-label="Company boards checked" value={completed} max={total} />}
+        {total > 0 && <progress aria-label="Job sources checked" value={completed} max={total} />}
         {failed > 0 && <small>{plural(failed, "board")} unavailable</small>}
       </div>
     </div>
@@ -609,7 +619,7 @@ export function Sources({ value: q, set, allowed }) {
   return (
     <div class="stack compact">
       <fieldset class="sources">
-        <legend>Company job boards</legend>
+        <legend>Job sources</legend>
         {available.length > 7 && (
           <Field
             label="Find a company or platform"
@@ -655,7 +665,7 @@ export function Sources({ value: q, set, allowed }) {
             ))}
           </div>
         ) : (
-          <p class="hint">No matching company boards.</p>
+          <p class="hint">No matching sources.</p>
         )}
       </fieldset>
       {!allowed && (

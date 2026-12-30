@@ -1,3 +1,4 @@
+import { hosted } from "./environment.js";
 import { useState } from "preact/hooks";
 import { LockKeyhole, UserRound, KeyRound } from "lucide-preact";
 import { Modal, Field, ErrorText, Button, useApp } from "./parts.jsx";
@@ -51,10 +52,14 @@ export function Access({ close, enter, initial = "login", data, file, reason, le
         {reason && <p>{reason}</p>}
         <p class="muted">
           {newUser
-            ? "Choose a private sign-in for this installation. Your documents, drafts and applications stay on this computer."
+            ? hosted
+              ? "Choose a sign-in for this site. Your profile, documents and drafts are stored encrypted on the server. Use the same sign-in on your phone."
+              : "Choose a private sign-in for this installation. Your documents, drafts and applications stay on this computer."
             : mode === "code"
               ? "Use a private code you created in Profile → Access & data on this installation."
-              : "Sign in to your local UpNext profile."}
+              : hosted
+                ? "Sign in to the profile you created on this site. Local profiles stay on your computer."
+                : "Sign in to your local UpNext profile."}
         </p>
         {mode === "code" ? (
           <Field

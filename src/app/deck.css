@@ -140,6 +140,10 @@
   user-select: none;
   -webkit-user-select: none;
 }
+.job-browser:has(> .source-issues) .deck-stack {
+  /* Leave the swipe buttons in reach when a source reports a partial result. */
+  height: max(256px, calc(var(--card-height) - 48px));
+}
 .swipe-card {
   display: flex;
   flex-direction: column;

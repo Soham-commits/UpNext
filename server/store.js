@@ -5,7 +5,7 @@ import { mkdirSync, chmodSync } from "node:fs";
 import { resolve } from "node:path";
 import { Problem, queryOf } from "./sources.js";
 import { validateRoutine } from "./schedule.js";
-import { stages, initialPrefs } from "../src/app/domain.js";
+import { stages, initialPrefs, openingKey, canonical } from "../src/app/domain.js";
 export const hash = (token) => createHash("sha256").update(token).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
 const codeDigest = (code) => hash(String(code).replace(/[\s-]/g, "").toLowerCase());
@@ -45,7 +45,15 @@ function migrateWorkspaces(db) {
     if (upgrade) {
       const oldDefaults = initialPrefs.sources.slice(
         0,
-        early ? 9 : data.prefs.boardVersion === 2 ? 60 : 30,
+        early
+          ? 9
+          : data.prefs.boardVersion === 4
+            ? 142
+            : data.prefs.boardVersion === 3
+              ? 75
+              : data.prefs.boardVersion === 2
+                ? 60
+                : 30,
       );
       data.prefs = { ...initialPrefs, ...data.prefs, boardVersion: initialPrefs.boardVersion };
       if (data.prefs.sources.join(",") === oldDefaults.join(","))
@@ -122,13 +130,23 @@ export function validState(data) {
     throw new Problem("Check the list of passed jobs.");
   if (data.jobView !== undefined && !["cards", "list"].includes(data.jobView))
     throw new Problem("Choose a job view.");
+  if (
+    data.automation !== undefined &&
+    (!["review", "fill", "submit"].includes(data.automation?.mode) ||
+      typeof data.automation.document !== "string" ||
+      data.automation.document.length > 80)
+  )
+    throw new Problem("Choose how a right swipe should work.");
   data.routines.forEach(validateRoutine);
   const json = JSON.stringify(data);
   if (Buffer.byteLength(json) > 5_000_000)
     throw new Problem("This workspace is full. Export your data and remove older entries.");
   return json;
 }
-export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") {
+export function openStore(
+  directory = process.env.UPNEXT_DATA_DIR || ".upnext",
+  { catalog: sharedCatalog, namespace = "" } = {},
+) {
   let location = ":memory:";
   if (directory !== ":memory:") {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -142,10 +160,12 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
     CREATE TABLE IF NOT EXISTS archive(owner TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,expires INTEGER);
     CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,name TEXT,size INTEGER,type TEXT,content BLOB);
+    CREATE TABLE IF NOT EXISTS applications(owner TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      job TEXT NOT NULL, task TEXT NOT NULL, session TEXT NOT NULL, token TEXT, status TEXT NOT NULL, message TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(owner,job));
     CREATE TABLE IF NOT EXISTS application_attempts(owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,job TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(owner,job));
     CREATE TABLE IF NOT EXISTS deliveries(owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,signature TEXT,created TEXT,status TEXT,PRIMARY KEY(owner,signature));`);
   migrateWorkspaces(db);
-  const catalog = openCatalog(db);
+  const catalog = sharedCatalog || openCatalog(db);
   const query = (sql) => db.prepare(sql);
   function protect(id, identity) {
     const inserted = query("INSERT OR IGNORE INTO identities VALUES(?,?,?,?)").run(
@@ -157,10 +177,43 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
     if (!inserted.changes) throw new Problem("That username is already in use on this installation.", 409);
   }
   function login(id) {
-    const key = token();
+    const key = namespace ? namespace + "." + token() : token();
     query("DELETE FROM sessions WHERE expires<=?").run(Date.now());
     query("INSERT INTO sessions VALUES(?,?,?)").run(hash(key), id, Date.now() + 86400000);
     return key;
+  }
+  // A live browser token belongs to the initiating session. It is never
+  // included in account JSON, notifications, exports, or another tab.
+  function tasks(id) {
+    const rows = query(
+      "SELECT a.job,a.task,a.status,a.message,a.updated,b.created AS attempted FROM applications a LEFT JOIN application_attempts b ON a.owner=b.owner AND a.job=b.job WHERE a.owner=? ORDER BY a.updated DESC",
+    ).all(id);
+    return rows.map(({ attempted: attempt, ...row }) => {
+      if (attempt && row.status !== "confirmed")
+        return {
+          ...row,
+          status: "attempted",
+          message: "Submission attempted. Check the employer’s confirmation before marking this applied.",
+        };
+      if (row.status === "running" && Date.now() - row.updated > 180000)
+        return {
+          ...row,
+          status: "needs",
+          message: "Processing took too long. Check the employer’s form before continuing.",
+        };
+      return row;
+    });
+  }
+  function attemptKeys(owner, id) {
+    const entry = get(owner)?.data.tracks.find((t) => t.job.id === id)?.job;
+    const keys = [id];
+    if (entry) {
+      const link = entry.url && canonical(entry.url);
+      if (link) keys.push("url-" + hash(link));
+      const fingerprint = openingKey(entry);
+      if (fingerprint) keys.push("opening-" + hash(fingerprint));
+    }
+    return keys;
   }
   function get(id) {
     const row = query(
@@ -171,6 +224,7 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
     return {
       ...row,
       data,
+      tasks: tasks(id),
       documents: query("SELECT id,name,size,type FROM documents WHERE owner=? ORDER BY rowid DESC").all(id),
     };
   }
@@ -180,6 +234,8 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
       .slice(0, 200);
     const type = types[name.split(".").pop().toLowerCase()];
     const bytes = Buffer.from(String(file.content || ""), "base64");
+    if (namespace && bytes.length > 3 * 1024 * 1024)
+      throw new Problem("Choose a file up to 3 MB for this hosted workspace.", 413);
     if (typeof type !== "string" || !bytes.length || bytes.length > 5 * 1024 * 1024)
       throw new Problem("Use a PDF, DOCX or TXT file up to 5 MB.");
     if (query("SELECT COUNT(*) AS n FROM documents WHERE owner=?").get(id).n >= 10)
@@ -196,6 +252,8 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
   }
   return {
     close: () => db.close(),
+    changes: () => query("SELECT total_changes() AS n").get().n,
+    empty: () => !query("SELECT 1 FROM workspaces LIMIT 1").get(),
     catalog,
     get,
     upload,
@@ -251,7 +309,7 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
       }
     },
     code(id, currentKey) {
-      const code = randomBytes(16).toString("hex");
+      const code = namespace + randomBytes(16).toString("hex");
       query("UPDATE workspaces SET code=? WHERE id=?").run(hash(code), id);
       if (currentKey) query("DELETE FROM sessions WHERE owner=? AND token<>?").run(id, hash(currentKey));
       return code.match(/.{4}/g).join("-");
@@ -278,6 +336,10 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
           "Your workspace changed on another device. Reload to see the latest version.",
           409,
         );
+      for (const task of tasks(id)) {
+        if (!data.tracks.some((t) => t.job.id === task.job && t.stage === "Preparing"))
+          query("DELETE FROM applications WHERE owner=? AND job=?").run(id, task.job);
+      }
       return get(id);
     },
     scheduled: () => query("SELECT id FROM workspaces WHERE scheduled=1").all(),
@@ -286,14 +348,37 @@ export function openStore(directory = process.env.UPNEXT_DATA_DIR || ".upnext") 
       query("DELETE FROM documents WHERE owner=? AND id=?").run(id, doc);
       return get(id).documents;
     },
-    attempted: (id, job) =>
-      query("SELECT created FROM application_attempts WHERE owner=? AND job=?").get(id, job)?.created,
-    claimApplication: (id, job) =>
-      query("INSERT OR IGNORE INTO application_attempts VALUES(?,?,?)").run(
-        id,
-        job,
-        new Date().toISOString(),
-      ).changes === 1,
+    task: (id, job) => query("SELECT * FROM applications WHERE owner=? AND job=?").get(id, job),
+    tasks,
+    setTask(id, { job, task, session, token = "", status, message, updated = Date.now() }) {
+      query(
+        "INSERT INTO applications VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(owner,job) DO UPDATE SET task=excluded.task, session=excluded.session, token=excluded.token, status=excluded.status, message=excluded.message, updated=excluded.updated",
+      ).run(id, job, task, session, token, status, message, updated);
+    },
+    applicationSessions: (id) =>
+      query("SELECT session,token FROM applications WHERE owner=? AND token<>''").all(id),
+    attempted: (id, job) => {
+      const find = query("SELECT created FROM application_attempts WHERE owner=? AND job=?");
+      for (const key of attemptKeys(id, job)) {
+        const date = find.get(id, key)?.created;
+        if (date) return date;
+      }
+    },
+    claimApplication(id, job) {
+      // Reserve all known identities atomically, including a syndicated copy.
+      const keys = attemptKeys(id, job),
+        date = new Date().toISOString();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const add = query("INSERT OR IGNORE INTO application_attempts VALUES(?,?,?)");
+        const won = keys.every((key) => add.run(id, key, date).changes === 1);
+        db.exec(won ? "COMMIT" : "ROLLBACK");
+        return won;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
     reserve: (id, sig) =>
       query("INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?)").run(
         id,
