@@ -47,7 +47,7 @@ function Gallery({ index, change, choose, chosen }) {
       <div class="art-heading">
         <span>Explore roles</span>
         <span>
-          {String(index + 1).padStart(2, "0")} <span>/ 09</span>
+          {String(index + 1).padStart(2, "0")} <span>/ {String(count).padStart(2, "0")}</span>
         </span>
       </div>
       <div
@@ -64,7 +64,8 @@ function Gallery({ index, change, choose, chosen }) {
         onPointerCancel={() => (start.current = null)}
       >
         {roles.map((role, n) => {
-          const offset = ((n - index + 13) % 9) - 4;
+          const half = Math.floor(count / 2);
+          const offset = ((n - index + count + half) % count) - half;
           return (
             <div class="art-cover" key={role} data-slot={offset} aria-hidden="true">
               <RolePoster index={n} />
@@ -207,7 +208,7 @@ export function Onboarding({ enter, destination, browse, setupPrefs, legacy }) {
               <p>
                 {
                   [
-                    "Separate roles with commas. We’ll only suggest matching titles.",
+                    "Any profession, any level. Separate roles with commas.",
                     "Start with any of these. You’ll review the details next.",
                     "Check what we’ll use for your search. Every field is optional.",
                   ][step]

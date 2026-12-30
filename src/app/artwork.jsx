@@ -34,8 +34,10 @@ export const roles = [
   "Teacher",
   "Recruiter",
   "Design",
+  "Manager",
+  "Director",
 ];
-const photos = [13, 11, 12, 17, 18, 6, 7, 8, 16];
+const photos = [13, 11, 12, 17, 5, 6, 7, 8, 16, 15, 18];
 export function RolePoster({ index }) {
   return (
     <span class={"role-poster poster-" + index} aria-hidden="true">

@@ -404,8 +404,28 @@ export function searchFromUrl(prefs, search) {
 // Compare title words, not arbitrary substrings, company names or skills.
 // Keep common variants close to their profession. Never guess a role from
 // experience, the employer's industry or a passing mention in the body.
+const officers = {
+  e: "executive",
+  o: "operating",
+  f: "finance",
+  t: "technology",
+  m: "marketing",
+  i: "information",
+};
+const vices = { a: "assistant ", e: "executive ", s: "senior " };
+const deputies = { a: "assistant ", d: "deputy " };
+const sellers = { a: "associate", e: "executive", m: "manager" };
 const titleTerms = (value) =>
   normalized(value)
+    .replace(/\bc([eoftmi])o\b/g, (_, area) => `chief ${officers[area]} officer`)
+    .replace(/\bchro\b/g, "chief hr officer")
+    .replace(/\bcofounder\b/g, "co founder")
+    .replace(/\b([aes]?)vp\b/g, (_, rank) => (vices[rank] || "") + "vice president")
+    .replace(/\b([ad]?)gm\b/g, (_, rank) => (deputies[rank] || "") + "general manager")
+    .replace(/\bbd([aem])\b/g, (_, level) => "business development " + sellers[level])
+    .replace(/\btele ?(?:callers?|calling|sales)\b/g, "telecaller")
+    .replace(/\b(?:administrators?|administrati(?:on|ve))\b/g, "admin")
+    .replace(/\bdirectors\b/g, "director")
     .replace(/\b(swe|sde)\b/g, "software engineer")
     .replace(/\bsoftware (?:development )?developers?\b/g, "software engineer")
     .replace(/\bsoftware development\b/g, "software engineer")
@@ -429,15 +449,47 @@ const titleTerms = (value) =>
     .replace(/\bfullstack\b/g, "full stack")
     .replace(/\bartificial intelligence\b/g, "ai")
     .replace(/\bmachine learning\b/g, "ml")
-    .replace(/\bhuman resources?\b/g, "hr");
+    .replace(/\bhuman resources?\b/g, "hr")
+    // Someone who drives for a living isn't looking for kernel drivers.
+    .replace(/\bdrivers?\b/g, (word, at, title) =>
+      /\b(engineer|developer|kernel|firmware)\b/.test(title) ? "devicedriver" : "driver",
+    );
+// Where a title sits in a company: 0 entry, 1 supports a leader, 2 individual,
+// 3 manager, 4 leader. "Head of Sales" and "Sales Director" are both leaders.
+// An assistant to the CEO or a Founder's Office intern is not.
+function level(terms) {
+  if (
+    /\b(executive|personal|admin) assistant\b|\bassistant to\b|\bsecretary to\b|\b(founders?|officer|president|director)( s)? office\b/.test(
+      terms,
+    )
+  )
+    return 1;
+  if (/\b(intern|trainee|freshers?|apprentice)\b/.test(terms)) return 0;
+  if (
+    /\bchief (\w+ )?officer\b|\bchief of staff\b|\b(president|director|founder|managing partner|general manager|(country|regional) head)\b|\bhead\b(?! (chef|concierge|cook|nurse|teacher|coach))|\bboard member\b/.test(
+      terms,
+    )
+  )
+    return 4;
+  if (/\b(manager|lead|leader|principal|supervisor|chief|head)\b/.test(terms)) return 3;
+  return 2;
+}
+const joining = new Set(["of", "the", "and", "for", "in", "a"]);
+const wordsOf = (terms) => {
+  const all = terms.split(" ");
+  const kept = all.filter((word) => !joining.has(word));
+  return kept.length ? kept : all;
+};
 export function matchingRole(job, role) {
   if (!trim(role)) return true;
-  const words = new Set(titleTerms(job.title).split(" "));
+  const title = titleTerms(job.title);
+  const words = new Set(title.split(" "));
   if (job.type === "Internship") words.add("intern");
   return parts(role).some((option) => {
     const terms = titleTerms(option);
     if (!terms) return false;
-    const wanted = terms.split(" ");
+    const wanted = wordsOf(terms);
+    if (level(terms) === 4 && level(title) === 1) return false;
     // Employers use developer and engineer interchangeably once the field is
     // named. Either word alone stays literal, so civil engineers never match.
     const field = wanted.some((word) => !builder.includes(word) && !levels.has(word));
@@ -462,22 +514,32 @@ const families = [
   },
   {
     field:
+      /\b(technology|information) officer\b|\b(engineer|software|technology|it) (manager|director|head|vice president)\b|\b(director|head|vice president|manager)( of)? (engineer|software|technology|it)\b/,
+  },
+  {
+    field:
       /\b(data|ml|ai|bi|nlp|business intelligence|business analyst|product analyst|computer vision|deep learning|generative|llm|statistic\w*)\b/,
     noun: /\b(developer|engineer|analyst|scientist|research\w*|intern|architect|trainee)\b/,
     not: /\b(sales|marketing|recruiter|account|customer|support|content|writer|legal|entry|center|centre|professor|full stack)\b/,
   },
   {
     field: /\b(design|ui|ux|graphics?|illustrator|animator|animation|visual|figma)\b/,
-    not: /\b(engineer|highway|roads?|bridge|railway|structural|civil|mechanical|electrical|cad|marine|ports?|airports?|vehicles?)\b/,
+    not: /\b(engineer|highway|roads?|bridge|railway|structural|civil|mechanical|electrical|cad|marine|ports?|airports?|vehicles?|interiors?)\b/,
   },
+  { field: /\b(interiors?|architectural|landscape|furniture)\b/ },
   {
     field:
       /\b(marketing|marketer|seo|sem|social media|brand|branding|growth|content|copywriter|copywriting|communications?|public relations|campaigns?|advertising)\b/,
   },
   {
     field:
-      /\b(sales|business development|inside sales|account executive|account manager|lead generation|telecalling|partnerships?)\b/,
+      /\b(sales|business development|account executive|account manager|key accounts?|lead generation|telecaller|partnerships?|relationship (manager|officer|executive|associate))\b/,
     not: /\bengineer\b/,
+  },
+  {
+    field:
+      /\b(bank|banker|banking|branch|loans?|credit|wealth|insurance|mortgage|underwrit\w+|claims|relationship (manager|officer|executive|associate))\b/,
+    not: /\b(developer|scientist|software|data)\b/,
   },
   {
     field:
@@ -486,33 +548,118 @@ const families = [
   { field: /\b(hr|recruiter|talent acquisition|people operations|human resource)\b/ },
   {
     field:
-      /\b(product manager|program manager|project manager|product owner|scrum master|product intern|associate product)\b/,
+      /\b(product (manager|owner|intern|director|head)|associate product|scrum master|(program|project) (manager|director|lead|head|coordinator|planner)|(director|head)( of)? (product|program|project)s?)\b/,
   },
-  { field: /\b(operations|supply chain|logistics|procurement|founders? office|strategy)\b/ },
-  { field: /\b(customer|support|help desk|technical support|client relations)\b/, not: /\bengineer\b/ },
-  { field: /\b(writer|writing|editor|editorial|journalist|content|copywriter)\b/, not: /\bvideo\b/ },
-  { field: /\b(teacher|tutor|instructor|educator|faculty|lecturer|curriculum|academic)\b/ },
-  { field: /\b(nurse|doctor|physician|clinical|medical|pharmacist|pharmacy|therapist|healthcare)\b/ },
-  { field: /\b(legal|law|lawyer|counsel|paralegal|compliance)\b/ },
-  { field: /\b(mechanical|civil|electrical|electronics|manufacturing|production|cad|industrial)\b/ },
+  {
+    field:
+      /\b(operations?|operating officer|supply chain|logistics|procurement|purchase|purchasing|sourcing|founders?( s)? office|strategy)\b/,
+    not: /\b(developer|scientist|software|security operations?)\b/,
+  },
+  {
+    field: /\b(consulting|manager consultant|business consultant|advisory|strategy|transformation)\b/,
+    not: /\b(developer|engineer)\b/,
+  },
+  {
+    field:
+      /\b(warehouse|logistics|drivers?|delivery (associate|executive|partner|agent|boy)|courier|rider|picker|packer|loader|last mile|fleet|dispatch\w*|inventory|store ?keeper|transport\w*)\b/,
+    not: /\b(engineer|software|developer|kernel|data)\b/,
+  },
+  {
+    field: /\b(retail|store|shop|cashier|merchandis\w+|showroom|boutique)\b/,
+    not: /\b(engineer|developer|scientist|analyst|store ?keeper)\b/,
+  },
+  { field: /\b(chef|cook|kitchen|culinary|commis|bakery|baker|pastry|steward\w*|halwai)\b/ },
+  {
+    field:
+      /\b(hotels?|hospitality|resort|restaurant|waiter|waitress|f b|food beverage|barista|bartender|banquets?|guest|gsa|concierge|front (office|desk)|receptionist|housekeep\w*|room attendant|laundry|spa|butler)\b/,
+    not: /\b(engineer|developer|sales|audit)\b/,
+  },
+  {
+    field:
+      /\b(admin|admin assistant|office (assistant|manager|coordinator|executive|associate|boy)|receptionist|secretary|clerk|clerical|data entry|front (office|desk)|back office|(executive|personal) assistant|telephone operator|typist)\b/,
+    not: /\b(database|network|systems?|salesforce|cloud|linux|engineer|developer|company secretary)\b/,
+  },
+  {
+    field:
+      /\b(technician|electrician|mechanic|fitter|welder|plumber|carpenter|painter|machinist|cnc|maintenance|hvac|(machine|plant|crane) operator)\b/,
+    not: /\b(software|developer|lab|laboratory|medical)\b/,
+  },
+  {
+    field: /\b(security (guard|officer|supervisor|executive)|guard|loss prevention|surveillance|facilit(y|ies))\b/,
+    not: /\b(engineer|information|cyber)\b/,
+  },
+  { field: /\b(travel|tours?|tourism|ticketing)\b/, not: /\b(engineer|developer)\b/ },
+  {
+    field: /\b(events?|conference|wedding|banquets?|celebrations)\b/,
+    not: /\b(engineer|developer)\b/,
+  },
+  {
+    field: /\b(customer|support|help desk|call cent(er|re)|contact cent(er|re)|bpo|voice process|client (relations|service)|telecaller)\b/,
+    not: /\bengineer\b/,
+  },
+  { field: /\b(writer|writing|editor|editorial|journalist|reporter|news|content|copywriter)\b/, not: /\bvideo\b/ },
+  {
+    field: /\b(video|photo\w*|film|cinemat\w*|camera|videograph\w*|vfx|motion graphics?)\b/,
+    not: /\b(engineer|developer|scientist)\b/,
+  },
+  { field: /\b(teacher|tutor|instructor|educator|faculty|lecturer|professor|curriculum|academic|school|trainer)\b/ },
+  {
+    field:
+      /\b(nurse|doctor|physician|surgeon|clinical|medical|pharmacist|pharmacy|therapist|physio\w*|healthcare|hospital|patient|dentist|dental|radiolog\w*|patholog\w*|lab|laboratory|nutrition\w*|dietitian|caregiver)\b/,
+    not: /\b(developer|software)\b/,
+  },
+  { field: /\b(legal|law|lawyer|advocate|counsel|paralegal|compliance|company secretary|secretarial)\b/ },
+  { field: /\b(social (work|worker|impact|sector)|ngo|csr|nonprofit|volunteer|fundrais\w+|community)\b/ },
+  { field: /\b(government|public (policy|sector|affairs)|policy|civil service)\b/, not: /\bengineer\b/ },
+  { field: /\b(real estate|property|leasing|broker|realtor)\b/, not: /\b(engineer|developer|scientist)\b/ },
+  {
+    field:
+      /\b(civil|site engineer|construction|structural|quantity survey\w*|surveyor|geotechnical|bim|highways?|mep)\b/,
+  },
+  {
+    field:
+      /\b(mechanical|electrical|electronics|manufacturing|production|plant|cad|industrial|automobile|automotive|quality)\b/,
+    not: /\b(software|developer|data|video|sre|cloud)\b/,
+  },
+  { field: /\b(freshers?|trainee|apprentice|entry level|graduate (engineer|program|programme|trainee)|early career)\b/ },
 ];
+const ranked = new Set(
+  "chief officer executive president vice director head managing general manager deputy assistant founder co country regional board member global group".split(
+    " ",
+  ),
+);
 // A related role shares a profession, or for an unfamiliar title the employer
-// uses the person's exact words. Returns how many title words agree.
-export function relatedRole(job, role) {
+// uses the person's exact words. Higher scores share more of the title and sit
+// closer in seniority, so a director sees leadership roles before others.
+export function relatedRole(job, role, type) {
   const title = titleTerms(job.title) + (job.type === "Internship" ? " intern" : "");
   const words = new Set(title.split(" "));
-  let best = -1;
+  const rank = level(title);
+  let best = null;
   for (const option of parts(role)) {
     const terms = titleTerms(option);
     if (!terms) continue;
-    const wanted = terms.split(" ");
+    const wanted = wordsOf(terms);
     if (wanted.includes("intern") && !words.has("intern")) continue;
+    const goal = level(terms);
+    // Nobody looking to manage or lead wants an internship or a much junior
+    // role, unless internships are what they asked for.
+    if (type !== "Internship") {
+      if (goal === 4 && rank < 3) continue;
+      if (goal === 3 && rank < 2) continue;
+    }
     const known = families.filter((f) => f.field.test(terms) && !f.not?.test(terms));
+    // "Managing director" or "Country head" names a level, not a profession.
+    const open = goal === 4 && !known.length && wanted.every((word) => ranked.has(word));
     const near = known.length
       ? known.some((f) => f.field.test(title) && (!f.noun || f.noun.test(title)) && !f.not?.test(title))
-      : normalized(option).length > 2 && mentionsSkill(job, option);
-    if (near)
-      best = Math.max(best, new Set(wanted.filter((word) => !levels.has(word) && words.has(word))).size);
+      : open
+        ? rank === 4
+        : normalized(option).length > 2 && mentionsSkill(job, option);
+    if (!near) continue;
+    const shared = new Set(wanted.filter((word) => !levels.has(word) && words.has(word))).size;
+    const score = 50 + shared * 4 - Math.abs(goal - rank) * 3;
+    if (!best || score > best.score) best = { score, why: open ? "Similar level" : "Related role" };
   }
   return best;
 }
@@ -547,8 +694,8 @@ export function nearMatch(job, q, now = Date.now()) {
   }
   if (!filterJob(job, open, now)) return null;
   if (matchingRole(job, q.role)) return { why, score: 100 };
-  const score = relatedRole(job, q.role);
-  return score < 0 ? null : { why: ["Related role", ...why], score };
+  const related = relatedRole(job, q.role, q.type);
+  return related && { why: [related.why, ...why], score: related.score };
 }
 export function filterJob(job, q, now = Date.now()) {
   if (q.inApp && !portalTarget(job)) return false;

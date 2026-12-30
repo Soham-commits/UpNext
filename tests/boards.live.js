@@ -210,7 +210,7 @@ try {
   await resize(390, 844);
   await resize(1440, 900);
   await audit("desktop-setup");
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     await button("Next role").click();
     await audit("shortcut-" + i);
   }

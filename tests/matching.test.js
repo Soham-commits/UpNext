@@ -101,6 +101,88 @@ test("a city search offers remote roles open to India, never remote roles elsewh
   assert.equal(nearMatch(job, { ...q, location: "London" }), null);
   assert.equal(nearMatch(job, { ...q, mode: "On-site" }), null);
 });
+test("leadership titles match however an employer writes them", () => {
+  for (const [title, role] of [
+    ["VP Finance", "Vice president"],
+    ["Vice President, Sales", "VP Sales"],
+    ["Chief Financial Officer", "CFO"],
+    ["CFO", "Chief financial officer"],
+    ["GM - Legal Contracts", "General manager"],
+    ["Operations Director", "Director of operations"],
+    ["Head - Offline Sales", "Head of sales"],
+    ["Business Development Manager", "BDM"],
+    ["Tele Sales Executive", "Telecaller"],
+    ["Administrative Assistant", "Admin assistant"],
+  ])
+    assert.ok(matchingRole({ title }, role), title);
+  for (const [title, role] of [
+    ["Executive Assistant to the CEO", "CEO"],
+    ["Executive Assistant - CTO", "CTO"],
+    ["Founder’s Office Internship", "Founder"],
+    ["Secretary to Group President", "President"],
+  ])
+    assert.equal(matchingRole({ title }, role), false, title);
+  assert.ok(matchingRole({ title: "Founder’s Office Associate" }, "Founder's office"));
+});
+
+test("managers and directors are offered roles near their level", () => {
+  const near = (title, role, q) => nearMatch({ title }, { role, ...q });
+  for (const [title, role] of [
+    ["Head of Sales, India", "Sales director"],
+    ["VP Finance", "Finance director"],
+    ["HR Head", "HR director"],
+    ["Head of Engineering", "CTO"],
+    ["Senior Director, Operations", "COO"],
+  ])
+    assert.deepEqual(near(title, role)?.why, ["Related role"], title);
+  for (const role of ["Managing director", "Country head", "CEO", "Board member"])
+    assert.deepEqual(near("Business Head", role)?.why, ["Similar level"], role);
+  assert.ok(near("Head of Sales", "Sales director").score > near("Area Sales Manager", "Sales director").score);
+  assert.ok(near("Regional Sales Lead", "Sales manager").score > near("Sales Associate", "Sales manager").score);
+  for (const [title, role] of [
+    ["Sales Intern", "Sales manager"],
+    ["Sales Associate", "Sales director"],
+    ["Software Engineer", "Managing director"],
+    ["Executive Assistant to the CEO", "CEO"],
+    ["Head Chef", "Managing director"],
+    ["Marketing Director", "Finance director"],
+  ])
+    assert.equal(near(title, role), null, title);
+  assert.ok(nearMatch({ title: "Sales Intern", type: "Internship" }, { role: "Sales manager", type: "Internship" }));
+});
+
+test("everyday professions find their neighbours and not software roles", () => {
+  for (const [role, title] of [
+    ["Store manager", "Retail Supervisor"],
+    ["Cook", "Sous Chef"],
+    ["Waiter", "GSA - F&B Service"],
+    ["Receptionist", "GSA Front Office"],
+    ["Office administrator", "Back Office Executive"],
+    ["Data entry", "Administrative Assistant"],
+    ["Banker", "Branch Sales Executive"],
+    ["Insurance agent", "Insurance Service Executive"],
+    ["Electrician", "General Maintenance Technician"],
+    ["Warehouse", "Inventory Executive"],
+    ["Security guard", "Facility Executive"],
+    ["Travel agent", "Tour Coordinator"],
+    ["Teacher", "School Counsellor"],
+    ["Lab technician", "Laboratory Assistant"],
+    ["Call center", "Customer Support Associate"],
+    ["Site engineer", "Civil Engineer"],
+    ["Photographer", "Video Editor"],
+    ["Social worker", "NGO Coordinator"],
+  ])
+    assert.ok(nearMatch({ title }, { role }), role);
+  for (const [role, title] of [
+    ["Driver", "Software Engineer - Kernel/Driver"],
+    ["Store manager", "App Store Engineer"],
+    ["Office administrator", "Lead Database Administrator"],
+    ["Security guard", "Information Security Engineer"],
+    ["Interior designer", "UX Designer"],
+  ])
+    assert.equal(nearMatch({ title }, { role }), null, role);
+});
+
 test("a full page of exact results needs no close matches and paging still works", async () => {
   const rows = Array.from({ length: 61 }, (_, i) => ["Web Developer", "City " + i]);
   const result = await findJobs({ sources, role: "Web developer" }, board([...rows, ["React Developer", "Pune"]]));
