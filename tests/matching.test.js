@@ -91,6 +91,16 @@ test("keywords, companies, confirmed starts and stated pay are never relaxed", (
   assert.equal(nearMatch({ title: "Cloud Sales Executive" }, { role: "Cloud engineer" }), null);
 });
 
+test("a city search offers remote roles open to India, never remote roles elsewhere", () => {
+  const q = { role: "Web developer", location: "Pune" };
+  const job = { title: "Web Developer", location: "India", mode: "Remote" };
+  assert.deepEqual(nearMatch(job, q).why, ["Remote in India"]);
+  assert.equal(nearMatch({ ...job, mode: "On-site", location: "Delhi, India" }, q), null);
+  assert.equal(nearMatch({ ...job, mode: "" }, q), null);
+  assert.equal(nearMatch({ ...job, location: "United States" }, q), null);
+  assert.equal(nearMatch(job, { ...q, location: "London" }), null);
+  assert.equal(nearMatch(job, { ...q, mode: "On-site" }), null);
+});
 test("a full page of exact results needs no close matches and paging still works", async () => {
   const rows = Array.from({ length: 61 }, (_, i) => ["Web Developer", "City " + i]);
   const result = await findJobs({ sources, role: "Web developer" }, board([...rows, ["React Developer", "Pune"]]));

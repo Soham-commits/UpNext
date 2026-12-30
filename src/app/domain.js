@@ -534,6 +534,17 @@ export function nearMatch(job, q, now = Date.now()) {
     open.minPay = "";
     why.push("Pay not listed");
   }
+  // Someone in Pune can take a remote role that is open across India.
+  if (
+    q.location &&
+    job.mode === "Remote" &&
+    !filterJob(job, { location: q.location }) &&
+    matchesLocation(job.location, "India") &&
+    parts(q.location).some((place) => matchesLocation(place, "India"))
+  ) {
+    open.location = "";
+    why.push("Remote in India");
+  }
   if (!filterJob(job, open, now)) return null;
   if (matchingRole(job, q.role)) return { why, score: 100 };
   const score = relatedRole(job, q.role);
