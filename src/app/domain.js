@@ -619,7 +619,7 @@ const families = [
   {
     field:
       /\b(nurse|doctor|physician|surgeon|clinical|medical|pharmacist|pharmacy|therapist|physio\w*|healthcare|hospital|patient|dentist|dental|radiolog\w*|patholog\w*|lab|laboratory|nutrition\w*|dietitian|caregiver)\b/,
-    not: /\b(developer|software)\b/,
+    not: /\b(developer|software|spa)\b/,
   },
   { field: /\b(legal|law|lawyer|advocate|counsel|paralegal|compliance|company secretary|secretarial)\b/ },
   { field: /\b(social (work|worker|impact|sector)|ngo|csr|nonprofit|volunteer|fundrais\w+|community)\b/ },
@@ -665,14 +665,17 @@ export function relatedRole(job, role, type) {
     const known = familiesOf(terms);
     // "Managing director" or "Country head" names a level, not a profession.
     const open = goal === 4 && !known.length && wanted.every((word) => ranked.has(word));
+    const common = known.filter(
+      (f) => f.field.test(title) && (!f.noun || f.noun.test(title)) && !f.not?.test(title),
+    ).length;
     const near = known.length
-      ? known.some((f) => f.field.test(title) && (!f.noun || f.noun.test(title)) && !f.not?.test(title))
+      ? common > 0
       : open
         ? rank === 4
         : normalized(option).length > 2 && mentionsSkill(job, option);
     if (!near) continue;
     const shared = new Set(wanted.filter((word) => !levels.has(word) && words.has(word))).size;
-    const score = 50 + shared * 4 - Math.abs(goal - rank) * 3;
+    const score = 50 + shared * 4 + common * 2 - Math.abs(goal - rank) * 3;
     if (!best || score > best.score) best = { score, why: open ? "Similar level" : "Related role" };
   }
   return best;

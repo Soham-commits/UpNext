@@ -173,7 +173,10 @@ test("everyday professions find their neighbours and not software roles", () => 
     ["Social worker", "NGO Coordinator"],
   ])
     assert.ok(nearMatch({ title }, { role }), role);
+  const front = { role: "Receptionist" };
+  assert.ok(nearMatch({ title: "Front Office Executive" }, front).score > nearMatch({ title: "Butler" }, front).score);
   for (const [role, title] of [
+    ["Nurse", "Spa Therapist"],
     ["Driver", "Software Engineer - Kernel/Driver"],
     ["Store manager", "App Store Engineer"],
     ["Office administrator", "Lead Database Administrator"],
