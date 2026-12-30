@@ -1,7 +1,7 @@
 import { RunningApplications } from "./swipe-mode.jsx";
 import { hosted } from "./environment.js";
 import { useState, useEffect } from "preact/hooks";
-import { browseJobs } from "./browse.js";
+import { asFeed, browseJobs } from "./browse.js";
 import { RolePoster } from "./artwork.jsx";
 import {
   ArrowRight,
@@ -170,7 +170,7 @@ export function Home() {
       },
     })
       .then((result) => {
-        if (!c.signal.aborted) setFeed({ ...result, query: q, offset: result.jobs.length });
+        if (!c.signal.aborted) setFeed(asFeed(result, q));
       })
       .catch(() => {
         if (!c.signal.aborted) failed(true);

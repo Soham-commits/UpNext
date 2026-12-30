@@ -572,8 +572,8 @@ export function AdvancedFilters({ value: q, set }) {
             {...bind("currency")}
           />
           <p class="hint">
-            Only published ranges in this currency and pay period count. The top of the range must meet your
-            minimum.
+            The top of a published range must meet your minimum in this currency and pay period. Jobs without
+            published pay can appear as close matches.
           </p>
         </>
       )}

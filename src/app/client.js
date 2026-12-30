@@ -1,4 +1,5 @@
 import { parts, trim } from "./domain.js";
+import { hosted } from "./environment.js";
 
 const storageKey = "upnext.tab";
 function restore() {
@@ -59,9 +60,46 @@ async function readSearch(response, report, request) {
   } finally {
     reader.releaseLock();
   }
-  throw new Error("The board check was interrupted. Try the search again.");
+  throw Object.assign(new Error("The board check was interrupted. Try the search again."), { dropped: true });
 }
+// Only reads can repeat. A write may have reached the server before the
+// connection dropped, so sending it again could duplicate an application.
+const reads = new Set(["jobs", "details", "inspect"]);
+const site = "https://upnext-in.vercel.app/app/";
+function unreachable() {
+  if (globalThis.navigator?.onLine === false) return "You’re offline. Reconnect and try again.";
+  return hosted
+    ? "Couldn’t reach UpNext. Your network, VPN or an ad blocker may be blocking it. Try another connection."
+    : "Couldn’t reach UpNext on this computer. Check that its window is still running, then try again.";
+}
+const pause = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Stopped", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
+  });
 export async function api(path, body, options = {}) {
+  const repeat = body === undefined ? !options.method : reads.has(path);
+  for (let tries = 1; ; tries++) {
+    const request = current;
+    try {
+      return await send(path, body, options);
+    } catch (e) {
+      if (!e.dropped || !repeat || tries === 3) throw e;
+      await pause(tries * 700, options.signal);
+      // Never repeat a request for a workspace that has since closed.
+      if (request !== current) throw new DOMException("Workspace closed", "AbortError");
+    }
+  }
+}
+async function send(path, body, options) {
   const { onProgress, ...settings } = options;
   let response;
   const request = current;
@@ -75,12 +113,17 @@ export async function api(path, body, options = {}) {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
+      redirect: "manual",
       ...settings,
     });
   } catch (e) {
-    if (e.name === "AbortError") throw e;
-    throw new Error("Couldn’t reach the UpNext server. Check your connection and try again.");
+    if (e.name === "AbortError" || settings.signal?.aborted) throw e;
+    throw Object.assign(new Error(unreachable()), { dropped: true });
   }
+  // The API never redirects. A private preview address sends visitors to a
+  // Vercel login, which browsers otherwise report as a lost connection.
+  if (response.type === "opaqueredirect")
+    throw new Error("This UpNext link is private. Open " + site + " instead.");
   const type = response.headers.get("content-type") || "";
   if (onProgress && type.includes("application/x-ndjson")) {
     const event = await readSearch(response, onProgress, request);

@@ -1,0 +1,141 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { matchingRole, nearMatch } from "../src/app/domain.js";
+import { asFeed } from "../src/app/browse.js";
+import { collectJobs, findJobs } from "../server/sources.js";
+import { api } from "../src/app/client.js";
+
+const board = (rows) => async () => ({
+  jobs: rows.map(([title, location, workplaceType, extra], i) => ({
+    id: 500 + i,
+    title,
+    location: { name: location },
+    workplaceType,
+    content: "Work with the team.",
+    absolute_url: "https://job-boards.greenhouse.io/rubrik/jobs/" + (500 + i),
+    ...extra,
+  })),
+});
+const sources = ["rubrik"];
+
+test("everyday names for the same job match in a title", () => {
+  for (const [title, role] of [
+    ["Web Development Internship", "Web developer"],
+    ["Frontend Engineer", "Frontend developer"],
+    ["Front End Developer", "frontend engineer"],
+    ["Full Stack Development Intern", "Full stack developer"],
+    ["Data Analytics Internship", "Data analyst"],
+    ["Data Science Intern", "Data scientist"],
+    ["Product Management Intern", "Product manager"],
+  ])
+    assert.ok(matchingRole({ title }, role), title);
+  for (const [title, role] of [
+    ["Business Development Internship", "Web developer"],
+    ["Business Development Intern", "Business engineer"],
+    ["Civil Engineer", "Developer"],
+    ["Mechanical Engineer", "Software developer"],
+    ["Data Entry Operator", "Data analyst"],
+  ])
+    assert.equal(matchingRole({ title }, role), false, title);
+});
+
+test("a narrow search adds related roles without crossing stated limits", async () => {
+  const read = board([
+    ["Web Developer Intern", "Pune, India", "On-site"],
+    ["React Intern", "Bengaluru, India", "On-site"],
+    ["Software Engineer Intern", "Mumbai, India", ""],
+    ["Software Engineer Intern", "London", "On-site"],
+    ["Software Engineer Intern", "Chennai, India", "Remote"],
+    ["Senior Software Engineer", "Pune, India", "On-site"],
+    ["Marketing Intern", "Pune, India", "On-site"],
+  ]);
+  const query = { sources, role: "Web developer", location: "India", type: "Internship", mode: "On-site" };
+  const result = await findJobs(query, read);
+  assert.deepEqual(
+    result.jobs.map((j) => j.title),
+    ["Web Developer Intern"],
+  );
+  assert.equal(result.total, 1);
+  assert.deepEqual(result.nearby.map((n) => n.job.location).sort(), ["Bengaluru, India", "Mumbai, India"]);
+  assert.ok(result.nearby.every((n) => n.why.length));
+  assert.ok(result.nearby.find((n) => n.job.location.startsWith("Mumbai")).why.includes("Workplace not listed"));
+  // Routines and automatic applications only ever see exact matches.
+  assert.equal((await collectJobs(query, read)).nearby, undefined);
+});
+
+test("a role typed now is offered even when the profile names another one", async () => {
+  const read = board([
+    ["Marketing Intern", "Pune, India"],
+    ["Marketing Intern", "Paris"],
+    ["Software Engineer Intern", "Pune, India"],
+  ]);
+  const prefs = { sources, role: "Software engineer", location: "India" };
+  const result = await findJobs({ role: "Marketing" }, read, { prefs });
+  assert.equal(result.total, 0);
+  assert.deepEqual(
+    result.nearby.map((n) => [n.job.title, n.job.location, n.why]),
+    [["Marketing Intern", "Pune, India", ["Outside your profile preferences"]]],
+  );
+});
+
+test("keywords, companies, confirmed starts and stated pay are never relaxed", () => {
+  const job = { title: "Web Developer", location: "Pune", pay: [{ currency: "INR", max: 100, period: "year" }] };
+  assert.equal(nearMatch(job, { role: "Web developer", minPay: "500", currency: "INR" }), null);
+  assert.deepEqual(nearMatch({ ...job, pay: [] }, { role: "Web developer", minPay: "500", currency: "INR" }).why, [
+    "Pay not listed",
+  ]);
+  assert.equal(nearMatch(job, { role: "Web developer", terms: "Rust" }), null);
+  assert.equal(nearMatch(job, { role: "Web developer", company: "Acme" }), null);
+  assert.equal(nearMatch(job, { start: "2027-01", confirmedStart: true }), null);
+  assert.equal(nearMatch({ title: "Highway Design Manager" }, { role: "Graphic designer" }), null);
+  assert.equal(nearMatch({ title: "Cloud Sales Executive" }, { role: "Cloud engineer" }), null);
+});
+
+test("a full page of exact results needs no close matches and paging still works", async () => {
+  const rows = Array.from({ length: 61 }, (_, i) => ["Web Developer", "City " + i]);
+  const result = await findJobs({ sources, role: "Web developer" }, board([...rows, ["React Developer", "Pune"]]));
+  assert.equal(result.total, 61);
+  assert.deepEqual(result.nearby, []);
+  const feed = asFeed({ total: 1, jobs: [{ id: "a" }], nearby: [{ job: { id: "b" }, why: ["Related role"] }] }, {});
+  assert.deepEqual([feed.total, feed.offset, feed.jobs.length, feed.near.b[0]], [2, 2, 2, "Related role"]);
+});
+
+const json = (data) => new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
+test("dropped reads retry, writes never repeat, and private links explain themselves", async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  let calls = 0;
+  const failing = (times) => {
+    calls = 0;
+    globalThis.fetch = async () => {
+      if (++calls <= times) throw new TypeError("Failed to fetch");
+      return json({ ok: true });
+    };
+  };
+  failing(2);
+  assert.deepEqual(await api("jobs", {}), { ok: true });
+  assert.equal(calls, 3);
+  failing(9);
+  await assert.rejects(() => api("session"), /reach UpNext/);
+  assert.equal(calls, 3);
+  failing(1);
+  await assert.rejects(() => api("applications", {}), /reach UpNext/);
+  assert.equal(calls, 1);
+  globalThis.fetch = async () => ({ type: "opaqueredirect", headers: new Headers() });
+  await assert.rejects(() => api("session"), /private/);
+});
+
+test("an interrupted board check runs once more", async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  let calls = 0;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({ progress: { completed: 0, total: 1 } }) +
+        "\n" +
+        (++calls === 1 ? "" : JSON.stringify({ result: { total: 4 } })),
+      { headers: { "content-type": "application/x-ndjson" } },
+    );
+  assert.equal((await api("jobs", {}, { onProgress() {} })).total, 4);
+  assert.equal(calls, 2);
+});

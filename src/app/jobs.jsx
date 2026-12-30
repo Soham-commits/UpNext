@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "preact/hooks";
 import { Deck, DeckHeader, ViewSwitch, UndoPass } from "./deck.jsx";
 import { Artwork } from "./artwork.jsx";
-import { browseJobs, assignArt, timeSince } from "./browse.js";
+import { asFeed, browseJobs, assignArt, timeSince } from "./browse.js";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -107,7 +107,7 @@ function Credit({ jobs }) {
   ) : null;
 }
 export function JobList({ jobs, illustrated = false }) {
-  const { openJob } = useApp();
+  const { openJob, feed } = useApp();
   if (illustrated) {
     const art = assignArt(jobs);
     return (
@@ -136,6 +136,7 @@ export function JobList({ jobs, illustrated = false }) {
                     j.location,
                     j.mode && !j.location?.includes(j.mode) ? j.mode : "",
                     timeSince(j),
+                    ...(feed?.near?.[j.id] || []),
                     j.requiredYear && j.requiredYear + " grads only",
                     j.immediate && "Immediate start",
                   ]
@@ -207,7 +208,9 @@ function FilterPanel({ filters, set, apply, clear, saveSearch }) {
             Edit <ArrowUpRight />
           </button>
         </div>
-        <p class="hint">Filters narrow these choices. Edit them to search more broadly.</p>
+        <p class="hint">
+          Exact matches come first. When there are only a few, we add close matches and label them.
+        </p>
         <SearchFields value={filters} set={edit} within={data.prefs} />
         <details class="disclosure">
           <summary>
@@ -312,7 +315,7 @@ export function Jobs() {
         },
       );
       if (!c.signal.aborted) {
-        setFeed({ ...result, query: params, offset: result.jobs.length });
+        setFeed(asFeed(result, params));
         if (manual && hasResults && feed) {
           const seen = new Set(feed.jobs.map((j) => j.id));
           const fresh = result.jobs.filter((j) => !seen.has(j.id)).length;
@@ -348,11 +351,12 @@ export function Jobs() {
       const result = await api(
         "jobs",
         { ...criteria, offset: feed.offset, startingFilters: guest ? data.prefs : undefined },
-        { signal: c.signal },
+        // Streaming keeps slow connections open while boards respond.
+        { signal: c.signal, onProgress() {} },
       );
       if (c.signal.aborted) return;
       const jobs = uniqueJobs([...list, ...result.jobs]);
-      setFeed({ ...result, jobs, query: criteria, offset: feed.offset + result.jobs.length });
+      setFeed({ ...feed, ...result, nearby: undefined, jobs, query: criteria, offset: feed.offset + result.jobs.length });
       more(limit + 12);
     } catch (e) {
       if (e.name !== "AbortError") setPageError(e.message);
@@ -400,6 +404,7 @@ export function Jobs() {
   } = useMemo(() => browseJobs(list, data), [list, data.passed, data.tracks]);
   const art = useMemo(() => assignArt(list), [list]);
   const count = hasResults ? feed.total : 0;
+  const close = deck.filter((job) => feed?.near?.[job.id]).length;
   const remaining = Math.max(0, count - list.length);
   const dated = (jobs) => jobs.filter((job) => job.startMonth === criteria.start).length;
   const matchingStarts =
@@ -494,8 +499,7 @@ export function Jobs() {
         }
       >
         {data.prefs.role ? "Searching within " + data.prefs.role + ". " : ""}
-        Try removing a filter or editing your {guest ? "starting search" : "preferences"}. Jobs without the
-        required details stay hidden.
+        Try removing a filter or editing your {guest ? "starting search" : "preferences"}.
       </Empty>
     ) : null;
   return (
@@ -504,7 +508,8 @@ export function Jobs() {
         <div class="job-browser">
           <DeckHeader
             criteria={criteria}
-            count={deck.length + remaining}
+            count={deck.length + remaining - close}
+            close={close}
             loading={loading}
             refresh={() => run(criteria, true, true)}
             filters={filterDialog}

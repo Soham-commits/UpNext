@@ -150,7 +150,11 @@ export function createApi({
               : undefined;
             const result = await findJobs(body, readBoard, { prefs, catalog, report });
             if (selector && store.user(key) !== id) throw new Problem("Your session ended.", 401);
-            const final = { ...result, jobs: result.jobs.map(catalog.seal) };
+            const final = {
+              ...result,
+              jobs: result.jobs.map(catalog.seal),
+              nearby: result.nearby.map((n) => ({ ...n, job: catalog.seal(n.job) })),
+            };
             return send(stream ? { result: final } : final);
           }
           const listing = route === "POST inspect" ? parseListing(body.url) : body;

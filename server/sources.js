@@ -10,6 +10,7 @@ import {
   maxBoards,
   payPeriods,
   filterJob,
+  nearMatch,
   uniqueJobs,
   validWindow,
   validMonth,
@@ -708,7 +709,7 @@ function withoutReposts(jobs) {
 
 // The saved profile and the current query are separate predicates. Clearing
 // a search field, loading an old search or editing a URL can't widen the profile.
-export async function collectJobs(query, read = jsonAt, { prefs, catalog, report } = {}) {
+export async function collectJobs(query, read = jsonAt, { prefs, catalog, report, nearby: suggest = false } = {}) {
   if (!query || typeof query !== "object" || Array.isArray(query))
     throw new Problem("Check your search filters.");
   const base = prefs && queryOf(prefs);
@@ -745,7 +746,8 @@ export async function collectJobs(query, read = jsonAt, { prefs, catalog, report
         criteria.some((c) => c.type || c.location || c.role || c.company)
       ) {
         const index = await cachedBoard(key, read, false, refresh, catalog);
-        if (!index.jobs.some(filter)) return { jobs: [], fetched: index.fetched };
+        // These can still be close matches, never exact ones.
+        if (!index.jobs.some(filter)) return index;
       }
       const result = await cachedBoard(key, read, needText || needDates, refresh, catalog);
       if (vendor !== "smartrecruiters" || !(needDates || needText)) return result;
@@ -760,7 +762,8 @@ export async function collectJobs(query, read = jsonAt, { prefs, catalog, report
         partial: candidates.length > full.length || full.some((r) => r.failed),
         jobs: candidates
           .map((j, i) => (full[i]?.value === null ? null : full[i]?.value || j))
-          .filter(Boolean),
+          .filter(Boolean)
+          .concat(suggest ? result.jobs.filter((j) => !filter(j)) : []),
       };
     },
     report,
@@ -776,14 +779,10 @@ export async function collectJobs(query, read = jsonAt, { prefs, catalog, report
     timestamp(b) - timestamp(a) ||
     a.id.localeCompare(b.id);
   const syndicated = (j) => ["Unstop", "Himalayas"].includes(j.source);
-  const matches = results
+  const current = results
     .flatMap((r) => r.value?.jobs || [])
-    .filter(
-      (job) =>
-        !catalog?.hidden(job.id) &&
-        !(Date.parse(job.expires) <= Date.now()) &&
-        criteria.every((c) => filterJob(job, c)),
-    );
+    .filter((job) => !catalog?.hidden(job.id) && !(Date.parse(job.expires) <= Date.now()));
+  const matches = current.filter((job) => criteria.every((c) => filterJob(job, c)));
   // Prefer the original employer when a directory republishes an opening.
   // Preserve the employer's real publication date after selecting a copy.
   matches.sort((a, b) => Number(syndicated(a)) - Number(syndicated(b)) || ordering(a, b));
@@ -801,16 +800,47 @@ export async function collectJobs(query, read = jsonAt, { prefs, catalog, report
       ? { matchingStarts: jobs.filter((j) => j.startMonth === timingQuery.start).length }
       : {}),
     jobs,
+    ...(suggest ? { nearby: jobs.length < pageSize ? closest(current, jobs) : [] } : {}),
   };
+
+  // Only a short list needs help. What the person typed now takes the place of
+  // the same profile preference. Everything they left blank still applies.
+  function closest(pool, exact) {
+    const typed = Object.fromEntries(Object.entries(q).filter(([, value]) => value));
+    const wanted = { ...base, ...typed };
+    const taken = new Set(exact.map((j) => j.id));
+    const rows = [];
+    for (const job of pool) {
+      if (taken.has(job.id)) continue;
+      const near = nearMatch(job, wanted);
+      if (!near) continue;
+      rows.push({ job, ...near, why: near.why.length ? near.why : ["Outside your profile preferences"] });
+    }
+    rows.sort(
+      (a, b) =>
+        b.score - a.score ||
+        Number(syndicated(a.job)) - Number(syndicated(b.job)) ||
+        ordering(a.job, b.job),
+    );
+    const reasons = new Map(rows.map((r) => [r.job.id, r.why]));
+    return withoutReposts(uniqueJobs([...exact, ...rows.map((r) => r.job)]))
+      .filter((job) => !taken.has(job.id))
+      .slice(0, pageSize)
+      .map((job) => ({ job, why: reasons.get(job.id) }));
+  }
 }
+const pageSize = 60;
+const preview = (job) => ({ ...job, description: job.description?.slice(0, 1100) });
 export async function findJobs(query, read = jsonAt, options) {
-  const { jobs, ...summary } = await collectJobs(query, read, options);
+  const { jobs, nearby, ...summary } = await collectJobs(query, read, {
+    ...options,
+    nearby: !query?.offset,
+  });
   const offset = Number.isSafeInteger(query.offset) && query.offset > 0 ? query.offset : 0;
   return {
     ...summary,
-    jobs: jobs
-      .slice(offset, offset + 60)
-      .map((j) => ({ ...j, description: j.description?.slice(0, 1100) })),
+    jobs: jobs.slice(offset, offset + pageSize).map(preview),
+    nearby: (nearby || []).map(({ job, why }) => ({ job: preview(job), why })),
   };
 }
 export async function details(

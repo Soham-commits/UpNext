@@ -73,6 +73,7 @@ export function UndoPass({ id }) {
 export function DeckHeader({
   criteria,
   count,
+  close = 0,
   loading,
   refresh,
   filters,
@@ -127,7 +128,8 @@ export function DeckHeader({
             "Checking openings…"
           ) : (
             <>
-              {plural(count, "opening")}
+              {count || !close ? plural(count, "opening") : "No exact matches"}
+              {close > 0 && <span>{plural(close, "close match", "close matches")}</span>}
               {criteria.start && matchingStarts != null ? (
                 <span>
                   {matchingStarts
@@ -155,7 +157,9 @@ export function DeckHeader({
 }
 
 function Face({ job, art }) {
+  const { feed } = useApp();
   const facts = [
+    feed?.near?.[job.id]?.[0],
     job.mode,
     job.type,
     job.immediate ? "Immediate start" : monthName(job.startMonth),
@@ -305,13 +309,15 @@ function useDetails(job) {
 }
 
 export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
-  const { openJob, save, saving, track, toast, guest, data, q, mutate } = useApp();
-  const background = !guest && ["fill", "submit"].includes(data.automation?.mode);
+  const { openJob, save, saving, track, toast, guest, data, q, mutate, feed } = useApp();
   const [flight, hold] = useState(null);
   const busy = useRef(false),
     mounted = useRef(true);
   const visible = flight || jobs.slice(0, 3);
   const job = visible[0];
+  // Automatic applications are only for exact matches. A close match opens a draft.
+  const background =
+    !guest && ["fill", "submit"].includes(data.automation?.mode) && !feed?.near?.[job?.id];
   const preview = useDetails(job);
   const full = preview.job || job;
   const needsPortal = background && !portalTarget(full);

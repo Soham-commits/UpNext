@@ -661,3 +661,45 @@ test("a profile can add a verified careers URL and narrow filters to selected co
   assert.equal(await button("Add another board").count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test("a narrow search shows labelled close matches and never auto-applies to them", async (t) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  t.after(() => page.context().close());
+  page.setDefaultTimeout(15000);
+  const [exact, near] = [samples[1], samples[0]];
+  await page.route("**/api/jobs", (route) =>
+    route.fulfill({
+      json: {
+        jobs: [seal(exact)],
+        nearby: [{ job: seal(near), why: ["Related role"] }],
+        total: 1,
+        failed: [],
+        checkedAt: new Date().toISOString(),
+      },
+    }),
+  );
+  let applied = 0;
+  await page.route("**/api/applications", (route) => {
+    if (route.request().method() === "POST") applied++;
+    return route.fallback();
+  });
+  await page.goto(origin + "/app/");
+  await register(page, "closematches");
+  await page.keyboard.press("Escape");
+  await page.goto(origin + "/app/#jobs");
+  const front = page.locator('.swipe-card[data-depth="0"]');
+  await front.waitFor();
+  await page.getByText("1 close match", { exact: true }).waitFor();
+  assert.equal(await front.getByText("Related role", { exact: true }).count(), 0);
+  await page.getByRole("button", { name: /^Swipe settings/ }).click();
+  await page.getByRole("button", { name: /^Auto apply/ }).last().click();
+  await page.getByRole("dialog").getByRole("checkbox").check();
+  await page.getByRole("dialog").getByRole("button", { name: "Enable auto apply", exact: true }).click();
+  await page.getByRole("button", { name: /Auto apply on/ }).waitFor();
+  await page.locator(".pass-role").click();
+  await front.getByText("Related role", { exact: true }).waitFor();
+  await page.locator(".apply-role").click();
+  await page.waitForURL(/#apply\//);
+  assert.equal(applied, 0);
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+});

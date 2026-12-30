@@ -1,5 +1,20 @@
 import { canonical, openingKey, makeTrack, sameJob, moveTrack, notice, applyNotice } from "./domain.js";
 
+// Exact matches come first, followed by labelled close matches. The server
+// only sends close matches when every exact result fits on the first page.
+export function asFeed(result, query) {
+  const nearby = result.nearby || [];
+  const jobs = [...result.jobs, ...nearby.map((n) => n.job)];
+  return {
+    ...result,
+    nearby: undefined,
+    jobs,
+    near: Object.fromEntries(nearby.map((n) => [n.job.id, n.why])),
+    total: result.total + nearby.length,
+    query,
+    offset: jobs.length,
+  };
+}
 // Keep only board identifiers for passes. No duplicate copies of descriptions
 // or private tracking notes are needed to undo a decision.
 export function passJob(state, job) {

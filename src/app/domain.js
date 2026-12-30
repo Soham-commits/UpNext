@@ -410,6 +410,15 @@ const titleTerms = (value) =>
     .replace(/\bsoftware (?:development )?developers?\b/g, "software engineer")
     .replace(/\bsoftware development\b/g, "software engineer")
     .replace(/\bengineer(?:ing|s)\b/g, "engineer")
+    // "Web Development Internship" is a web developer role. Business, sales
+    // and learning development are different professions.
+    .replace(
+      /(?<!\b(?:business|sales|corporate|learning|talent|people|curriculum|property|estate|organi[sz]ational|leadership|community|partnership) )\b(?:developers?|development)\b/g,
+      "developer",
+    )
+    .replace(/\b(?:analysts|analytics|analysis)\b/g, "analyst")
+    .replace(/\b(?:scientists?|sciences?)\b/g, "scientist")
+    .replace(/\b(?:managers|management)\b/g, "manager")
     .replace(/\b(internships?|interns)\b/g, "intern")
     .replace(/\bfinancial\b/g, "finance")
     .replace(/\bnurs(?:es|ing)\b/g, "nurse")
@@ -427,8 +436,108 @@ export function matchingRole(job, role) {
   if (job.type === "Internship") words.add("intern");
   return parts(role).some((option) => {
     const terms = titleTerms(option);
-    return !!terms && terms.split(" ").every((word) => words.has(word));
+    if (!terms) return false;
+    const wanted = terms.split(" ");
+    // Employers use developer and engineer interchangeably once the field is
+    // named. Either word alone stays literal, so civil engineers never match.
+    const field = wanted.some((word) => !builder.includes(word) && !levels.has(word));
+    return wanted.every(
+      (word) => words.has(word) || (field && builder.includes(word) && builder.some((b) => words.has(b))),
+    );
   });
+}
+const builder = ["developer", "engineer"];
+const levels = new Set("intern trainee junior senior sr jr lead staff principal associate graduate".split(" "));
+
+// Neighbouring titles for a search with few exact results. Each family needs
+// a word for the field and, where the field alone is ambiguous, a job noun.
+const commercial =
+  /\b(sales|marketing|recruiter|talent|account|business|customer|support|success|content|writer|finance|legal|manager|design)\b/;
+const families = [
+  {
+    field:
+      /\b(software|frontend|backend|full stack|web|mobile|app|android|ios|flutter|react|angular|vue|node|nodejs|javascript|typescript|java|python|golang|ruby|rust|php|net|dotnet|kotlin|swift|c\+\+|c#|devops|sre|cloud|programmer|embedded|qa|sdet|automation|api|platform|django|spring|mern|wordpress|coding)\b/,
+    noun: /\b(developer|engineer|programmer|intern|architect|sdet|sre|devops|qa|tester|trainee)\b/,
+    not: commercial,
+  },
+  {
+    field:
+      /\b(data|ml|ai|bi|nlp|business intelligence|business analyst|product analyst|computer vision|deep learning|generative|llm|statistic\w*)\b/,
+    noun: /\b(developer|engineer|analyst|scientist|research\w*|intern|architect|trainee)\b/,
+    not: /\b(sales|marketing|recruiter|account|customer|support|content|writer|legal|entry|center|centre|professor|full stack)\b/,
+  },
+  {
+    field: /\b(design|ui|ux|graphics?|illustrator|animator|animation|visual|figma)\b/,
+    not: /\b(engineer|highway|roads?|bridge|railway|structural|civil|mechanical|electrical|cad|marine|ports?|airports?|vehicles?)\b/,
+  },
+  {
+    field:
+      /\b(marketing|marketer|seo|sem|social media|brand|branding|growth|content|copywriter|copywriting|communications?|public relations|campaigns?|advertising)\b/,
+  },
+  {
+    field:
+      /\b(sales|business development|inside sales|account executive|account manager|lead generation|telecalling|partnerships?)\b/,
+    not: /\bengineer\b/,
+  },
+  {
+    field:
+      /\b(finance|accountant|accounting|accounts|audit|auditor|tax|taxation|investment|equity|treasury|banking|payroll|bookkeeping)\b/,
+  },
+  { field: /\b(hr|recruiter|talent acquisition|people operations|human resource)\b/ },
+  {
+    field:
+      /\b(product manager|program manager|project manager|product owner|scrum master|product intern|associate product)\b/,
+  },
+  { field: /\b(operations|supply chain|logistics|procurement|founders? office|strategy)\b/ },
+  { field: /\b(customer|support|help desk|technical support|client relations)\b/, not: /\bengineer\b/ },
+  { field: /\b(writer|writing|editor|editorial|journalist|content|copywriter)\b/, not: /\bvideo\b/ },
+  { field: /\b(teacher|tutor|instructor|educator|faculty|lecturer|curriculum|academic)\b/ },
+  { field: /\b(nurse|doctor|physician|clinical|medical|pharmacist|pharmacy|therapist|healthcare)\b/ },
+  { field: /\b(legal|law|lawyer|counsel|paralegal|compliance)\b/ },
+  { field: /\b(mechanical|civil|electrical|electronics|manufacturing|production|cad|industrial)\b/ },
+];
+// A related role shares a profession, or for an unfamiliar title the employer
+// uses the person's exact words. Returns how many title words agree.
+export function relatedRole(job, role) {
+  const title = titleTerms(job.title) + (job.type === "Internship" ? " intern" : "");
+  const words = new Set(title.split(" "));
+  let best = -1;
+  for (const option of parts(role)) {
+    const terms = titleTerms(option);
+    if (!terms) continue;
+    const wanted = terms.split(" ");
+    if (wanted.includes("intern") && !words.has("intern")) continue;
+    const known = families.filter((f) => f.field.test(terms) && !f.not?.test(terms));
+    const near = known.length
+      ? known.some((f) => f.field.test(title) && (!f.noun || f.noun.test(title)) && !f.not?.test(title))
+      : normalized(option).length > 2 && mentionsSkill(job, option);
+    if (near)
+      best = Math.max(best, new Set(wanted.filter((word) => !levels.has(word) && words.has(word))).size);
+  }
+  return best;
+}
+// Explain why a posting is close to a search it doesn't fully match. A detail
+// the employer states is never overridden, only one they left out.
+export function nearMatch(job, q, now = Date.now()) {
+  const open = { ...q, role: "" };
+  const why = [];
+  if (q.mode && !job.mode) {
+    open.mode = "";
+    why.push("Workplace not listed");
+  }
+  // Internships are recognized from their title, so a missing type isn't one.
+  if (q.type && q.type !== "Internship" && !job.type) {
+    open.type = "";
+    why.push("Job type not listed");
+  }
+  if (q.minPay && !job.pay?.length) {
+    open.minPay = "";
+    why.push("Pay not listed");
+  }
+  if (!filterJob(job, open, now)) return null;
+  if (matchingRole(job, q.role)) return { why, score: 100 };
+  const score = relatedRole(job, q.role);
+  return score < 0 ? null : { why: ["Related role", ...why], score };
 }
 export function filterJob(job, q, now = Date.now()) {
   if (q.inApp && !portalTarget(job)) return false;
