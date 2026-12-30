@@ -415,7 +415,19 @@ const officers = {
 const vices = { a: "assistant ", e: "executive ", s: "senior " };
 const deputies = { a: "assistant ", d: "deputy " };
 const sellers = { a: "associate", e: "executive", m: "manager" };
-const titleTerms = (value) =>
+// A search reads the same few thousand titles many times over.
+function remember(read) {
+  const known = new Map();
+  return (value) => {
+    let found = known.get(value);
+    if (found === undefined) {
+      if (known.size >= 40_000) known.clear();
+      known.set(value, (found = read(value)));
+    }
+    return found;
+  };
+}
+const titleTerms = remember((value) =>
   normalized(value)
     .replace(/\bc([eoftmi])o\b/g, (_, area) => `chief ${officers[area]} officer`)
     .replace(/\bchro\b/g, "chief hr officer")
@@ -453,11 +465,12 @@ const titleTerms = (value) =>
     // Someone who drives for a living isn't looking for kernel drivers.
     .replace(/\bdrivers?\b/g, (word, at, title) =>
       /\b(engineer|developer|kernel|firmware)\b/.test(title) ? "devicedriver" : "driver",
-    );
+    ),
+);
 // Where a title sits in a company: 0 entry, 1 supports a leader, 2 individual,
 // 3 manager, 4 leader. "Head of Sales" and "Sales Director" are both leaders.
 // An assistant to the CEO or a Founder's Office intern is not.
-function level(terms) {
+const level = remember((terms) => {
   if (
     /\b(executive|personal|admin) assistant\b|\bassistant to\b|\bsecretary to\b|\b(founders?|officer|president|director)( s)? office\b/.test(
       terms,
@@ -466,14 +479,14 @@ function level(terms) {
     return 1;
   if (/\b(intern|trainee|freshers?|apprentice)\b/.test(terms)) return 0;
   if (
-    /\bchief (\w+ )?officer\b|\bchief of staff\b|\b(president|director|founder|managing partner|general manager|(country|regional) head)\b|\bhead\b(?! (chef|concierge|cook|nurse|teacher|coach))|\bboard member\b/.test(
+    /\bchief (\w+ )?officer\b|\bchief of staff\b|\b(president|director|founder|managing partner|(?<!\b(?:assistant|deputy) )general manager|(country|regional) head)\b|\bhead\b(?! (chef|concierge|cook|nurse|teacher|coach))|\bboard member\b/.test(
       terms,
     )
   )
     return 4;
   if (/\b(manager|lead|leader|principal|supervisor|chief|head)\b/.test(terms)) return 3;
   return 2;
-}
+});
 const joining = new Set(["of", "the", "and", "for", "in", "a"]);
 const wordsOf = (terms) => {
   const all = terms.split(" ");
@@ -623,6 +636,7 @@ const families = [
   },
   { field: /\b(freshers?|trainee|apprentice|entry level|graduate (engineer|program|programme|trainee)|early career)\b/ },
 ];
+const familiesOf = remember((terms) => families.filter((f) => f.field.test(terms) && !f.not?.test(terms)));
 const ranked = new Set(
   "chief officer executive president vice director head managing general manager deputy assistant founder co country regional board member global group".split(
     " ",
@@ -648,7 +662,7 @@ export function relatedRole(job, role, type) {
       if (goal === 4 && rank < 3) continue;
       if (goal === 3 && rank < 2) continue;
     }
-    const known = families.filter((f) => f.field.test(terms) && !f.not?.test(terms));
+    const known = familiesOf(terms);
     // "Managing director" or "Country head" names a level, not a profession.
     const open = goal === 4 && !known.length && wanted.every((word) => ranked.has(word));
     const near = known.length
