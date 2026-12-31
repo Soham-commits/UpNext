@@ -102,13 +102,18 @@ export async function jsonAt(url, options = {}, max = 10_000_000) {
       ...options.headers,
     },
   });
-  if (!response.ok)
-    throw new Problem(
-      [404, 410].includes(response.status)
-        ? "This listing or profile is no longer public."
-        : "The provider couldn’t complete this request. Try again later.",
-      [404, 410].includes(response.status) ? 404 : 502,
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw Object.assign(
+      new Problem(
+        [404, 410].includes(response.status)
+          ? "This listing or profile is no longer public."
+          : "The provider couldn’t complete this request. Try again later.",
+        [404, 410].includes(response.status) ? 404 : 502,
+      ),
+      { busy: response.status === 429 },
     );
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of response.body) {
@@ -551,6 +556,8 @@ const regionalBoards = new Set([
   "m3usa",
   "mirantis",
 ]);
+// A provider that asks for fewer requests gets none for a minute.
+const resting = new Map();
 async function boardJobs(key, read, content) {
   const { vendor, base, slug } = config(key);
   const params = {
@@ -562,11 +569,13 @@ async function boardJobs(key, read, content) {
   };
   // Only the public read retries. Do not multiply provider errors or rate limits.
   async function request(url) {
-    const attempt = (ms) =>
-      read(url, { signal: AbortSignal.timeout(ms) }, content ? 24_000_000 : 10_000_000);
+    if (resting.get(vendor) > Date.now())
+      throw new Problem("This provider asked UpNext to slow down. Try again in a minute.", 502);
+    const attempt = (ms) => read(url, { signal: AbortSignal.timeout(ms) }, 24_000_000);
     try {
-      return await attempt(8000);
+      return await attempt(12000);
     } catch (error) {
+      if (error.busy) resting.set(vendor, Date.now() + 60_000);
       const transient =
         error.name === "TimeoutError" ||
         ["ETIMEDOUT", "ECONNRESET", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"].includes(
@@ -629,7 +638,14 @@ async function cachedBoard(key, read, content, refresh, catalog) {
   // An explicit refresh always starts a new upstream read. Two simultaneous
   // refreshes can share a request still in flight, never a completed response.
   const pending = cache.get(name);
-  if (pending?.pending) return { jobs: await pending.jobs, fetched: pending.fetched };
+  if (pending?.pending)
+    return pending.jobs.then(
+      (jobs) => ({ jobs, fetched: pending.fetched }),
+      (e) => {
+        if (!e.spare) throw e;
+        return { ...e.spare, stale: true };
+      },
+    );
   const ttl = refresh ? 0 : 15 * 60_000;
   if (!content && config(key).vendor === "greenhouse") {
     const full = key + ":full";
@@ -640,6 +656,11 @@ async function cachedBoard(key, read, content, refresh, catalog) {
     }
   }
   const existing = cache.get(name);
+  // Results from the past few hours are better than none while a board is
+  // down. They keep the time they were read, and opening a job checks it live.
+  const usable = (entry) =>
+    entry && !entry.pending && entry.fetched <= now && now - entry.fetched < 6 * 3600_000;
+  const spare = usable(existing) ? existing : null;
   if (existing && existing.fetched <= now && now - existing.fetched < ttl)
     return { jobs: await existing.jobs, fetched: existing.fetched };
   if (cache.size >= maxBoards * 2) cache.delete(cache.keys().next().value);
@@ -669,14 +690,35 @@ async function cachedBoard(key, read, content, refresh, catalog) {
       return rows;
     })
     .catch((e) => {
+      if (spare && e.status !== 404) {
+        cache.set(name, spare);
+        throw Object.assign(e, { spare });
+      }
       cache.delete(name);
       catalog?.forget(name);
       throw e;
     });
   cache.set(name, { jobs, fetched: now, pending: true });
-  return { jobs: await jobs, fetched: now };
+  try {
+    return { jobs: await jobs, fetched: now };
+  } catch (e) {
+    if (!e.spare) throw e;
+    return { jobs: await e.spare.jobs, fetched: e.spare.fetched, stale: true };
+  }
 }
 
+const large = new Set([
+  "lever:paytmpayments",
+  "lever:thinkahead",
+  "lever:ttecdigital",
+  "lever:veeva",
+  "lever:gohighlevel",
+  "ashby:openai",
+  "ashby:airwallex",
+  "workable:volga-partners",
+  "workable:weekday-1",
+  "recruitee:transperfect",
+]);
 // Keep requests bounded even for a profile with many boards selected. Each
 // provider has its own lane, so one slow service never holds up the others and
 // none of them sees more than a few requests at once.
@@ -685,7 +727,9 @@ async function settleLimited(items, limit, work, report, laneOf = () => "") {
   let completed = 0,
     failed = 0;
   const lanes = new Map();
-  items.forEach((item, i) => {
+  // Start the largest boards first so the last one to finish isn't a long one.
+  const order = items.map((item, i) => [item, i]).sort(([a], [b]) => large.has(b) - large.has(a));
+  order.forEach(([item, i]) => {
     const lane = laneOf(item);
     if (!lanes.has(lane)) lanes.set(lane, []);
     lanes.get(lane).push(i);
@@ -775,7 +819,7 @@ export async function collectJobs(
     shallow.every((c) => filterJob(job, c.mode && !job.mode ? { ...c, mode: "" } : c));
   const results = await settleLimited(
     sources,
-    12,
+    16,
     async (key) => {
       const vendor = config(key).vendor;
       if (criteria.some((c) => c.inApp) && (vendor === "smartrecruiters" || directory(vendor)))

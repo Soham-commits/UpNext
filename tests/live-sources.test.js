@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { openCatalog } from "../server/catalog.js";
 import {
   filterJob,
   matchingRole,
@@ -269,4 +271,32 @@ test("pay filters keep monthly stipends separate from annual salaries, unknown i
     { ...raw, salaryRange },
   ]);
   assert.equal(result.total, 1);
+});
+
+test("a board that stops answering keeps its last results, with the time they were read", async (t) => {
+  const directory = new DatabaseSync(":memory:");
+  const catalog = openCatalog(directory);
+  t.after(() => directory.close());
+  const posting = {
+    id: "5b7a2f7e-8b2d-4c55-9d53-1d5d3a1f0c11",
+    text: "Store manager",
+    categories: { location: "Pune, India", commitment: "Full-time" },
+    hostedUrl: "https://jobs.lever.co/paytm/5b7a2f7e-8b2d-4c55-9d53-1d5d3a1f0c11",
+    descriptionPlain: "Run the store.",
+  };
+  let up = true;
+  const read = async () => {
+    if (!up) throw Object.assign(Error("Unavailable"), { status: 502 });
+    return [posting];
+  };
+  const query = { sources: ["lever:paytm"] };
+  const first = await findJobs(query, read, { catalog });
+  assert.equal(first.total, 1);
+  up = false;
+  const [a, b] = await Promise.all([1, 2].map(() => findJobs({ ...query, refresh: true }, read, { catalog })));
+  for (const later of [a, b]) {
+    assert.equal(later.total, 1);
+    assert.equal(later.checkedAt, first.checkedAt);
+  }
+  await assert.rejects(() => findJobs({ sources: ["lever:cred"] }, read, { catalog }));
 });
