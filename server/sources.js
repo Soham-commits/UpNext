@@ -573,7 +573,8 @@ async function boardJobs(key, read, content) {
       throw new Problem("This provider asked UpNext to slow down. Try again in a minute.", 502);
     const attempt = (ms) => read(url, { signal: AbortSignal.timeout(ms) }, 24_000_000);
     try {
-      return await attempt(12000);
+      // A request that hangs usually answers at once the second time.
+      return await attempt(large.has(key) || directory(vendor) ? 12000 : 5000);
     } catch (error) {
       if (error.busy) resting.set(vendor, Date.now() + 60_000);
       const transient =
@@ -582,7 +583,7 @@ async function boardJobs(key, read, content) {
           error.cause?.code,
         );
       if (!transient) throw error;
-      return attempt(4000);
+      return attempt(7000);
     }
   }
   const feed = directory(vendor)
