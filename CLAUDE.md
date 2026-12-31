@@ -30,6 +30,6 @@ Query the live code before opening files. Results are computed from the current 
 ## Deployment
 
 - The live site is the Vercel project `upnext-in`, deployed by hand with the CLI; pushing to GitHub does not deploy it.
-- Hosted-only code: `api/index.mjs`, `vercel.json`, `server/cloud.js`, `server/cloud-browser.js`, `server/vault.js`, `server/portal-runtime.mjs`. The tests don't cover it.
+- Hosted-only code: `api/index.mjs`, `api/routines.mjs` (scheduled routines), `vercel.json`, `server/cloud.js`, `server/cloud-browser.js`, `server/vault.js`, `server/portal-runtime.mjs`. The tests don't cover it.
 - Push work to `main`. It holds the code recovered from the live site.
 - A new file under `server/` that the local app imports must also be listed in `scripts/package-local.js`.
