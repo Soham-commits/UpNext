@@ -266,7 +266,15 @@ export async function openPortal(targetUrl, options = {}) {
         await handle.dispose();
       }
       // Count only observable values. Never infer a successful upload.
-      const after = await inspect(identify(field));
+      // A portal may redraw its upload box, so give a file a moment to settle.
+      let after;
+      for (let i = 0; !after; i++)
+        try {
+          after = await inspect(identify(field));
+        } catch (e) {
+          if (field.type !== "file" || e.status !== 409 || i === 12) throw e;
+          await page.waitForTimeout(250);
+        }
       if (after.current !== (file?.name ?? value))
         throw new Problem("The portal didn’t retain that value. Check the form before retrying.", 409);
       return after.current;

@@ -25,12 +25,20 @@ const postings = titles.map((title, n) => ({
   descriptionPlain: "Offline application form test for the " + title + " role.",
   createdAt: Date.now() - n * 60000,
 }));
+// Workable redraws its upload box, and for a moment the box has no name.
+const resume = (n) =>
+  n === 0
+    ? `<b id="a_label">Resume</b><div id=drop><span id=more>Choose file</span><input id=input_files_a data-ui=resume aria-labelledby="a_label more" aria-required=true type=file name=resume></div>
+<script>document.querySelector("#input_files_a").addEventListener("change",(e)=>{
+ e.target.setAttribute("aria-labelledby","gone_label more");document.querySelector("#more").innerText="Replace file";
+});</script>`
+    : `<label>Résumé *<input required type=file name=resume></label>`;
 const html = (n) => `<!DOCTYPE html><html lang="en"><meta charset="utf-8">
 <style>body{font:17px system-ui}input,textarea,select{display:block;font:inherit;margin:6px 0 20px}</style>
 <form><h1>${titles[n]}</h1>
 <label>Full name *<input required name="name"></label>
 <label>Email *<input required type=email name=email></label>
-<label>Résumé *<input required type=file name=resume></label>
+${resume(n)}
 ${extras[n] || ""}
 <button type=submit>Submit application</button></form>
 <script>document.querySelector("form").addEventListener("submit",(e)=>{

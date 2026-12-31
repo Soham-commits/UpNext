@@ -236,7 +236,9 @@ export function inspectForm() {
       .map((s) => s.trim())
       .find((s) => /[\p{L}\p{N}]/u.test(s));
     if (file) label = label?.replace(/(\S)\s+(?:choose|upload|attach|browse)(?: a)?(?: file)?$/i, "$1");
-    if (file && /^(resume|cv)(?:-upload-input)?$/i.test(fileKey)) label = "Résumé";
+    // Workable redraws this box after an upload, but keeps its data-ui name.
+    if (file && [fileKey, el.dataset.ui].some((key) => /^(resume|cv)(?:-upload-input)?$/i.test(key || "")))
+      label = "Résumé";
     if (file && !visible(el) && !visible(el.labels?.[0]) && !visible(el.parentElement)) continue;
     if (
       !label &&
