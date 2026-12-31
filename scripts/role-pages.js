@@ -4,8 +4,8 @@
 import { readFileSync } from "node:fs";
 
 export const site = "https://upnext-in.vercel.app";
-const checked = "30 December 2026";
-const modified = "2026-12-30";
+const checked = "31 December 2026";
+const modified = "2026-12-31";
 
 export const pages = [
   {
@@ -16,9 +16,9 @@ export const pages = [
       "Search live sales jobs in India, from sales executive and telecaller to area sales manager and head of sales. Free, with every application tracked.",
     intro:
       "Sales titles change from one company to the next. One employer’s business development manager is another’s account executive. UpNext reads them as neighbours, so a search for one shows you the others and tells you why.",
-    count: 712,
+    count: 1267,
     noun: "sales and business development openings",
-    employers: ["H&M Group", "AccorHotel", "Eurofins", "PhonePe", "Apna", "Paytm"],
+    employers: ["Paytm Payments Services", "AccorHotel", "H&M Group", "Eurofins", "Weekday AI", "PhonePe", "Sika"],
     roles: ["Sales executive", "Sales manager", "Area sales manager", "Business development manager", "Key account manager", "Inside sales", "Telecaller", "Head of sales"],
     tips: [
       "Search BDM, BDE or BDA if that’s how you know the job. UpNext reads the short forms.",
@@ -34,9 +34,9 @@ export const pages = [
       "Find operations, project, program and general manager jobs in India. UpNext ranks close matches by seniority, so you don’t wade through junior roles.",
     intro:
       "Searching for “manager” alone returns everything from a product manager to a kitchen manager. Name the area you run, and UpNext puts jobs at your level first and leaves internships out.",
-    count: 203,
+    count: 518,
     noun: "operations, project, program and general manager openings",
-    employers: ["Turner & Townsend", "Bosch Group", "Paytm", "Assystem", "AccorHotel", "PhonePe"],
+    employers: ["Amazon", "Turner & Townsend", "Paytm Payments Services", "Bosch Group", "AECOM", "Assystem"],
     roles: ["Operations manager", "Project manager", "Program manager", "General manager", "Product manager", "Supply chain manager", "Store manager", "Branch manager"],
     tips: [
       "Use two or three titles separated by commas, such as Operations manager, General manager.",
@@ -52,9 +52,9 @@ export const pages = [
       "Search director, vice president, head of department and CXO jobs in India. UpNext matches leadership titles however the employer writes them.",
     intro:
       "The same leadership job can be called Sales Director, Head of Sales or VP Sales. UpNext treats those as the same level, ranks them first and filters out assistant and “office of the CEO” roles that only mention the title.",
-    count: 187,
+    count: 471,
     noun: "director, vice president, head and chief officer openings",
-    employers: ["AccorHotel", "Assystem", "Weekday AI", "Paytm", "2070 Health", "Meesho"],
+    employers: ["AccorHotel", "WPP Media", "Paytm Payments Services", "AECOM", "Weekday AI", "Portage Point Partners"],
     roles: ["Director", "Managing director", "Vice president", "Sales director", "Finance director", "Director of operations", "Marketing director", "CEO"],
     tips: [
       "Add your function. Finance director finds heads of finance and CFO roles, while Director alone covers every field.",
@@ -70,9 +70,9 @@ export const pages = [
       "Browse live marketing jobs in India: digital marketing, brand, SEO, social media and content. Compare roles and track each application for free.",
     intro:
       "Marketing covers performance, brand, content and communications. Search the specialism you want and UpNext also shows related openings with a clear label.",
-    count: 225,
+    count: 349,
     noun: "marketing, brand, content and social media openings",
-    employers: ["Lokal App", "AccorHotel", "Intuitive", "2070 Health", "Innovaccer Analytics", "Paytm"],
+    employers: ["Lokal App", "AccorHotel", "Weekday AI", "OLIVER APAC", "Amazon", "Intuitive"],
     roles: ["Digital marketing", "Marketing manager", "Brand manager", "Content writer", "Social media", "SEO", "Growth", "Marketing director"],
     tips: [
       "Try both the channel and the title. Performance marketing and Digital marketing often describe the same work.",
@@ -88,9 +88,9 @@ export const pages = [
       "Find accountant, audit, tax, banking and finance manager jobs in India from company career pages. Free to search, no sign-up needed to browse.",
     intro:
       "From accounts executive to CFO, finance jobs sit inside almost every company, not just banks. UpNext searches employers across industries in one go.",
-    count: 164,
+    count: 429,
     noun: "finance, accounting, audit, tax and banking openings",
-    employers: ["AccorHotel", "Bosch Group", "PhonePe", "Paytm", "Eurofins", "Stripe"],
+    employers: ["Amazon", "AccorHotel", "LILT", "Weekday AI", "Volga Partners", "Bosch Group", "Capco"],
     roles: ["Accountant", "Chartered accountant", "Finance manager", "Financial analyst", "Auditor", "Relationship manager", "Banker", "CFO"],
     tips: [
       "Add Chartered accountant or CA as a keyword to find roles that ask for the qualification.",
@@ -106,9 +106,9 @@ export const pages = [
       "Search HR executive, recruiter, talent acquisition and HR manager jobs in India. Save roles, prepare applications and track follow-ups for free.",
     intro:
       "HR teams advertise as People, Talent or Human Resources. UpNext reads HR and Human Resources as one, and groups recruiting and people operations nearby.",
-    count: 152,
+    count: 268,
     noun: "HR, recruiting and talent acquisition openings",
-    employers: ["Paytm", "Bosch Group", "Syngenta Group", "2070 Health", "Avery Dennison", "MongoDB"],
+    employers: ["Paytm", "Amazon", "Mercor", "Volga Partners", "Bosch Group", "Syngenta Group"],
     roles: ["HR executive", "HR manager", "Recruiter", "Talent acquisition", "HR business partner", "Payroll", "HR director"],
     tips: [
       "Use Recruiter for agency and in-house hiring roles, and HR for generalist work.",
@@ -124,9 +124,9 @@ export const pages = [
       "Find customer support, customer care, call centre and customer success jobs in India. See what each job asks for before you apply.",
     intro:
       "Customer care, support and success overlap, but shifts and targets differ. UpNext lists them together and keeps the employer’s description one tap away.",
-    count: 63,
+    count: 174,
     noun: "customer support, service and success openings",
-    employers: ["NielsenIQ", "Apna", "Sutherland", "G2", "Rubrik", "QAD"],
+    employers: ["NielsenIQ", "Dozee", "Amazon", "Apna", "Truecaller", "Together AI"],
     roles: ["Customer service", "Customer support", "Customer care executive", "Call center", "Telecaller", "Customer success"],
     tips: [
       "Check for night shifts and language requirements in the description.",
@@ -142,7 +142,7 @@ export const pages = [
       "Browse hotel jobs in India: chef, front office, housekeeping, food and beverage service and hotel management, straight from the employer’s listings.",
     intro:
       "Hotel listings are full of short forms. GSA means guest service associate and F&B means food and beverage. Search the everyday word, such as waiter or receptionist, and UpNext finds the hotel’s version.",
-    count: 234,
+    count: 237,
     noun: "hotel, kitchen and guest service openings",
     employers: ["AccorHotel, including Novotel, Mercure and Fairmont properties"],
     roles: ["Chef", "Cook", "Waiter", "Receptionist", "Housekeeping", "Front office", "Hotel manager", "Event manager"],
@@ -160,9 +160,9 @@ export const pages = [
       "Search nursing, clinical, medical, pharmacy and laboratory jobs in India. Review registration requirements and track applications in one place.",
     intro:
       "UpNext searches company career pages, so its healthcare listings lean towards clinical research, medical devices, laboratories and health startups.",
-    count: 31,
+    count: 69,
     noun: "nursing, clinical, medical and pharmacy openings",
-    employers: ["Intuitive", "2070 Health", "Weekday AI", "Eurofins"],
+    employers: ["Intuitive", "2070 Health", "Volga Partners", "AbbVie", "EVERSANA", "Truveta"],
     roles: ["Nurse", "Doctor", "Pharmacist", "Lab technician", "Clinical research", "Medical"],
     tips: [
       "Hospital wards often hire through their own sites. Paste a listing into your tracker to keep everything together.",
@@ -178,9 +178,9 @@ export const pages = [
       "Find teacher, tutor, corporate trainer and academic jobs in India. UpNext shows close matches with the reason, so a narrow search still helps.",
     intro:
       "Few schools publish jobs on the boards UpNext reads. What you’ll find here is mostly tutoring, corporate training, academic and education company work.",
-    count: 22,
+    count: 67,
     noun: "teaching, training and academic openings",
-    employers: ["Paytm", "AccorHotel", "Instawork", "Interview Kickstart"],
+    employers: ["MSX International", "Weekday AI", "Busuu", "Mercor", "Amazon", "Paytm"],
     roles: ["Teacher", "Tutor", "Trainer", "Professor", "Academic", "Curriculum"],
     tips: [
       "Include Trainer. Corporate training uses the same skills and appears more often.",
@@ -196,9 +196,9 @@ export const pages = [
       "Search software engineer, web developer, data analyst and DevOps jobs in India. UpNext reads developer, engineer, SDE and SWE as the same job.",
     intro:
       "SDE, SWE, software developer and software engineer are the same job with four names. UpNext reads all of them, and offers related stacks when an exact search runs short.",
-    count: 423,
+    count: 1303,
     noun: "software engineering, data and DevOps openings",
-    employers: ["Eurofins", "Zscaler", "Bosch Group", "Okta", "PhonePe", "PubMatic", "Arista Networks"],
+    employers: ["Amazon", "Brillio", "Eurofins", "Bosch Group", "Zscaler", "Okta", "PhonePe"],
     roles: ["Software engineer", "Web developer", "Frontend developer", "Full stack developer", "Data analyst", "Data scientist", "DevOps engineer", "CTO"],
     tips: [
       "Put languages and frameworks in Keywords. Employers don’t always name them in the title.",
@@ -214,9 +214,9 @@ export const pages = [
       "Find civil, site, structural, mechanical and electrical engineering jobs in India. Compare requirements and track every application for free.",
     intro:
       "Site and design work use different titles for the same discipline. A civil engineer search on UpNext also looks at site, geotechnical, structural and BIM roles.",
-    count: 119,
+    count: 228,
     noun: "civil, site, mechanical and electrical engineering openings",
-    employers: ["Assystem", "Ramboll", "Bosch Group", "Turner & Townsend"],
+    employers: ["AECOM", "Assystem", "PhonePe", "Ramboll", "Bosch Group", "Egis"],
     roles: ["Civil engineer", "Site engineer", "Mechanical engineer", "Electrical engineer", "Quality manager", "Production manager", "Electrician", "Technician"],
     tips: [
       "Add software such as Revit or AutoCAD as a keyword.",
@@ -232,9 +232,9 @@ export const pages = [
       "Browse graphic design, UI/UX, interior design and video editing jobs in India. Keep your portfolio and applications together with UpNext.",
     intro:
       "Designer can mean a brand, an app, a building or a bridge. UpNext keeps visual, interior and engineering design apart when it suggests related roles.",
-    count: 224,
+    count: 498,
     noun: "design and video openings, including engineering design",
-    employers: ["Assystem", "Ramboll", "Bosch Group", "Lokal App", "Innovaccer Analytics"],
+    employers: ["Assystem", "AECOM", "Ramboll", "Bosch Group", "Egis", "Renesas Electronics"],
     roles: ["Graphic designer", "UI designer", "UX designer", "Product designer", "Interior designer", "Video editor", "Photographer"],
     tips: [
       "Search the exact discipline. Designer on its own includes engineering design.",
@@ -250,7 +250,7 @@ export const pages = [
       "Search live internships in India by role, city and start month. See stated stipends and eligibility, then track applications with UpNext for free.",
     intro:
       "Filter by start month and graduation year to skip internships you can’t take. UpNext reads both from the listing when the employer states them.",
-    count: 454,
+    count: 480,
     noun: "internships",
     employers: ["employers on Unstop, Himalayas and Amazon, plus company career pages"],
     roles: ["Marketing intern", "Software engineer intern", "HR intern", "Finance intern", "Sales intern", "Design intern", "Data analyst intern"],
@@ -363,7 +363,7 @@ const hub = () =>
       <ul class="cards">${pages
         .map((p) => `<li><a href="/jobs/${p.slug}/"><b>${escape(p.name)}</b><span>${escape(list(p.roles.slice(0, 3)))}</span></a></li>`)
         .join("")}</ul>
-      <p class="fact">On ${checked}, UpNext found 5,615 openings in India across the job boards it checks. 437 were listed as remote.</p>`,
+      <p class="fact">On ${checked}, UpNext found 13,356 openings in India across the job boards it checks. 2,134 were listed as remote.</p>`,
   });
 
 // Public by design: proves to Bing and other IndexNow engines that we own the site.
