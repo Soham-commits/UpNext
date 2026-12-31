@@ -311,7 +311,7 @@ export async function openPortal(targetUrl, options = {}) {
           .trim(),
       );
       const chosen = normalized(shown);
-      if (!chosen || !(normalized(label).startsWith(chosen) || chosen.startsWith(normalized(label))))
+      if (!chosen || !(normalized(label).includes(chosen) || chosen.startsWith(normalized(label))))
         throw new Problem("The portal didn’t retain that value. Check the form before retrying.", 409);
       return shown;
     }

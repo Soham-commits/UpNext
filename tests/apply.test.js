@@ -19,7 +19,9 @@ const answers = [
   ["authorized", "Yes"],
   ["sponsorship", "No"],
   ["expected", "8 LPA"],
-].map(([id, answer]) => ({ id: "common-" + id, question: id, answer }));
+]
+  .map(([id, answer]) => ({ id: "common-" + id, question: id, answer }))
+  .concat({ id: "team", question: "Which team?", answer: "Finance" });
 const person = { name: "Alex Rao", email: "alex@example.test", phone: "5550011", city: "Pune", answers };
 
 // The same structure as a hosted Greenhouse form: styled menus with a hidden
@@ -41,6 +43,7 @@ ${menu("gender", "Gender", ["Female", "Male"], false)}
 <label><input type="radio" name="visa" value="1" required>Yes</label><label><input type="radio" name="visa" value="2" required>No</label></fieldset>
 <li><label><input type="radio" name="wa" value="1">Yes - I consent to receiving WhatsApp messages</label>
 <label><input type="radio" name="wa" value="2">No - I do not consent to receiving WhatsApp messages</label></li>
+<div class="custom-question"><div>Which team?<span>✱</span></div><div><select name="cards[1][0]" required><option value="">Select...</option><option value="fin">Finance</option></select></div></div>
 ${extra}
 <button type="submit">Submit application</button></form>
 <script>
@@ -50,12 +53,14 @@ for (const input of document.querySelectorAll("[role=combobox]")) {
   const show = () => { list.hidden = false; for (const o of list.children) o.hidden = !o.innerText.toLowerCase().includes(input.value.toLowerCase()) };
   input.addEventListener("input", () => setTimeout(show, 120));
   for (const o of list.children) o.addEventListener("click", () => {
-    box.innerHTML = '<div class="select__single-value">' + o.innerText + "</div>"; input.value = ""; list.hidden = true;
+    const code = /\\+\\d+$/.exec(o.innerText)?.[0];
+    if (code) document.querySelector("form").insertAdjacentHTML("afterbegin", '<input aria-label="Added above">');
+    box.innerHTML = '<div class="select__single-value">' + (code || o.innerText) + "</div>"; input.value = ""; list.hidden = true;
   });
 }
 document.querySelector("form").addEventListener("submit", (e) => {
   e.preventDefault();
-  window.sent = Object.fromEntries([...document.querySelectorAll("input")].filter((i) => i.type !== "radio" || i.checked).map((i) => [i.name || i.id, i.type === "file" ? i.files[0]?.name : i.type === "checkbox" ? i.checked : i.value]));
+  window.sent = Object.fromEntries([...document.querySelectorAll("input,select")].filter((i) => i.type !== "radio" || i.checked).map((i) => [i.name || i.id, i.type === "file" ? i.files[0]?.name : i.type === "checkbox" ? i.checked : i.value]));
   fetch("/sent", { method: "POST", body: JSON.stringify({ ...window.sent, menus: [...document.querySelectorAll(".select__single-value")].map((v) => v.innerText) }) });
   document.body.innerHTML = "<h1>Thank you for applying to Rubrik!</h1>";
 });
@@ -120,7 +125,8 @@ test("auto apply completes a form with menus, choices and terms, and sends it on
   const result = await submit();
   assert.equal(result.confirmed, true);
   assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].menus, ["India +91", "Pune, Maharashtra, India"]);
+  assert.deepEqual(sent[0].menus, ["+91", "Pune, Maharashtra, India"]);
+  assert.equal(sent[0]["cards[1][0]"], "fin");
   assert.equal(sent[0].visa, "2");
   assert.equal(sent[0].wa, undefined);
   assert.equal(sent[0].privacy, true);

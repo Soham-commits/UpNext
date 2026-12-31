@@ -298,6 +298,12 @@ export const commonQuestions = [
     test: /^(?:what is your |your )?(?:current |official )?notice period(?: in days)?$/,
   },
   {
+    id: "years",
+    question: "Total years of experience",
+    placeholder: "0, 2, 10…",
+    test: /^(?:how many )?(?:total )?(?:years of (?:total |relevant |professional |work )?experience|(?:total |relevant |work )*experience in years)(?: do you have)?$/,
+  },
+  {
     id: "ctc",
     question: "Current CTC",
     placeholder: "6 LPA",

@@ -710,7 +710,7 @@ test("a narrow search shows labelled close matches and auto-applies only to the 
   );
   // Common answers are saved once and shown as a count in the settings.
   await page.goto(origin + "/app/#profile/answers");
-  await page.getByLabel("Country you live in").fill("India");
+  await page.getByLabel("Country you live in", { exact: true }).fill("India");
   await page.getByLabel(/^Do you need visa sponsorship/).selectOption("No");
   await page.getByRole("button", { name: "Save answers", exact: true }).click();
   await page.getByText("Answers saved").first().waitFor();

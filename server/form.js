@@ -6,6 +6,8 @@ const contacts = new Map([
   ["full name", "name"],
   ["your name", "name"],
   ["first name", "first"],
+  ["preferred first name", "first"],
+  ["preferred name", "first"],
   ["given name", "first"],
   ["last name", "last"],
   ["family name", "last"],
@@ -152,6 +154,22 @@ export function inspectForm() {
     return { blocked: credential ? "sign-in" : "verification", fields: [] };
   const fields = [];
   const all = document.querySelectorAll("input, textarea, select");
+  const seen = {};
+  // Some portals print the question beside a control instead of labelling it.
+  // Use the first line of the nearest block that holds this one control.
+  const beside = (el) => {
+    for (let box = el.parentElement, i = 0; box && box !== document.body && i < 6; i++) {
+      if (box.querySelectorAll("input:not([type=hidden]), textarea, select").length > 1) return "";
+      const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const node = walk.currentNode;
+        if (node.parentElement.closest("select,script,style,button")) continue;
+        if (/[\p{L}\p{N}]/u.test(node.data)) return node.parentElement.innerText || node.data;
+      }
+      box = box.parentElement;
+    }
+    return "";
+  };
   let unsupported = 0;
   for (let n = 0; n < all.length && fields.length < 80; n++) {
     const el = all[n];
@@ -182,12 +200,15 @@ export function inspectForm() {
       .map((id) => document.getElementById(id)?.innerText)
       .filter(Boolean)
       .join(" ");
-    const raw = el.getAttribute("aria-label") || by || el.labels?.[0]?.innerText || "";
+    const choosing = type === "checkbox" || type === "radio";
+    const named = el.getAttribute("aria-label") || by || el.labels?.[0]?.innerText || "";
+    const raw = named.trim() || choosing || file ? named : beside(el);
     const fileKey = (el.id || el.name || "").replace(/^_systemfield_/, "");
     let label = raw
       .split("\n")
       .map((s) => s.trim())
       .find((s) => /[\p{L}\p{N}]/u.test(s));
+    if (file) label = label?.replace(/\s*(?:choose|upload|attach|browse)(?: a)?(?: file)?$/i, "");
     if (file && /^(resume|cv)(?:-upload-input)?$/i.test(fileKey)) label = "Résumé";
     if (file && !visible(el) && !visible(el.labels?.[0]) && !visible(el.parentElement)) continue;
     if (
@@ -200,7 +221,7 @@ export function inspectForm() {
     let question = "";
     if (type === "radio" || type === "checkbox") {
       const box = el.closest("fieldset,[role=radiogroup],[role=group],.application-question");
-      const named = (box?.getAttribute("aria-labelledby") || "")
+      const titled = (box?.getAttribute("aria-labelledby") || "")
         .split(" ")
         .map((id) => id && document.getElementById(id)?.innerText)
         .filter(Boolean)
@@ -208,7 +229,7 @@ export function inspectForm() {
       const lead = (box?.innerText || "").split("\n").find((s) => /[\p{L}\p{N}]/u.test(s)) || "";
       const options = [...(box?.querySelectorAll("input") || [])].map((o) => o.labels?.[0]?.innerText.trim());
       question =
-        box?.querySelector("legend")?.innerText || named || (options.includes(lead.trim()) ? "" : lead);
+        box?.querySelector("legend")?.innerText || titled || (options.includes(lead.trim()) ? "" : lead);
       label = [question, raw].filter(Boolean).join(" · ");
     }
     label = (label || "").replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim().replace(/:$/, "");
@@ -228,6 +249,10 @@ export function inspectForm() {
         : (chosen?.innerText.replace(/\s+/g, " ").trim() ?? el.value) || "";
     const required =
       el.required || el.getAttribute("aria-required") === "true" || /[✱*]/.test(raw + question);
+    // A stable name for the control, even when others appear above it.
+    const identity = [el.id, el.name, el.autocomplete, hasChoice ? el.value : null, label, type];
+    const key = JSON.stringify(identity);
+    seen[key] = (seen[key] || 0) + 1;
     const options =
       type === "select-one"
         ? Array.from(el.options)
@@ -250,7 +275,7 @@ export function inspectForm() {
       current,
       options,
       limit: el.maxLength > 0 ? Math.min(8000, el.maxLength) : 8000,
-      identity: [el.id, el.name, el.autocomplete, hasChoice ? el.value : null],
+      identity: [...identity, seen[key]],
     });
   }
   const submit = [...document.querySelectorAll("button,input[type=submit]")].filter(
@@ -268,7 +293,7 @@ export function inspectForm() {
 
 export function identify(field) {
   return createHash("sha256")
-    .update(JSON.stringify([field.identity, field.n, field.label, field.type]))
+    .update(JSON.stringify([field.identity, field.label, field.type]))
     .digest("base64url")
     .slice(0, 22);
 }
