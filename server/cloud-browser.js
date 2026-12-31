@@ -1,6 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Sandbox } from "@vercel/sandbox";
+import { workedFor } from "../src/app/domain.js";
 import { portalTarget } from "../src/app/portal.js";
 import { portalHosts } from "./portal-browser.js";
 import { details, Problem } from "./sources.js";
@@ -112,10 +113,14 @@ function getTrack(store, owner, jobId) {
 }
 // Minimize data in the disposable machine. No other jobs, documents,
 // access codes, provider keys, account names or user history go with it.
-function formData(store, owner, document) {
+function formData(store, owner, jobId, document) {
   const source = store.get(owner).data.profile;
   const fields = ["name", "email", "phone", "city", "website", "github", "linkedin", "answers"];
   const profile = Object.fromEntries(fields.map((key) => [key, source[key]]));
+  // Work history stays here, so settle what depends on it before leaving.
+  const company = store.get(owner).data.tracks.find((t) => t.job.id === jobId)?.job.company;
+  if (workedFor(source, company))
+    profile.answers = profile.answers.filter((a) => a.id !== "common-former");
   if (!document) return { profile };
   if (typeof document !== "string") throw new Problem("Choose your résumé.");
   const record = store.file(owner, document);
@@ -179,7 +184,7 @@ export function cloudBrowser(store, { secret, driver = Sandbox, readBoard }) {
         route: policy ? "prepare" : "start",
         body: { jobId, compact: compact === true },
         job: current,
-        ...formData(store, owner, policy?.document),
+        ...formData(store, owner, jobId, policy?.document),
         policy,
       });
       const token = ticket(owner, session, { name: box.name, jobId, token: view.token, until });
@@ -204,8 +209,8 @@ export function cloudBrowser(store, { secret, driver = Sandbox, readBoard }) {
       const { action } = body;
       if (!["scroll", "return"].includes(action) && store.attempted(owner, ref.jobId))
         throw new Problem("This submission was already attempted. Check your email.", 409);
-      if (action === "attach") Object.assign(request, formData(store, owner, body.document));
-      if (action === "fill") Object.assign(request, formData(store, owner));
+      if (action === "attach") Object.assign(request, formData(store, owner, ref.jobId, body.document));
+      if (action === "fill") Object.assign(request, formData(store, owner, ref.jobId));
       if (action === "submit") {
         if (body.confirm !== true || body.jobId !== ref.jobId || !body.review)
           throw new Problem("Review the application before submitting.", 409);

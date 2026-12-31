@@ -345,6 +345,13 @@ export const commonQuestions = [
 ];
 const abroad =
   /\b(?:united states|u s|us|usa|america|canada|uk|united kingdom|eu|europe|european union|germany|france|netherlands|ireland|poland|spain|singapore|australia|new zealand|japan|china|uae|united arab emirates|dubai|israel|mexico|brazil|philippines|malaysia|india)\b/g;
+// Whether someone's own profile names this employer.
+export function workedFor(profile, company) {
+  const employer = normalized(company);
+  const current = profile.answers?.find((a) => a?.id === "common-company")?.answer;
+  const past = normalized([profile.experience, profile.summary, current].map(trim).join(" "));
+  return !!employer && past.includes(employer);
+}
 export function commonAnswer(label, profile) {
   const text = normalized(label.replace(/[’']s\b/g, " is"));
   const found = commonQuestions.filter((q) => q.test.test(text));
@@ -360,9 +367,8 @@ export function commonAnswer(label, profile) {
   if (q.employer) {
     // Only about this employer, and only when the profile doesn't mention them.
     const employer = normalized(profile.employer);
-    const past = normalized([profile.experience, profile.summary, saved("company")].join(" "));
     if (employer.length < 3 || !(" " + text + " ").includes(" " + employer + " ")) return "";
-    if (past.includes(employer)) return "";
+    if (workedFor(profile, employer)) return "";
   }
   return saved(q.id);
 }

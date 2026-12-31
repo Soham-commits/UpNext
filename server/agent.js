@@ -247,7 +247,11 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
           );
         const fields = fieldPlan(raw, profile, run.completed);
         const field = fields.find(
-          (f) => !f.filled && (f.suggested || (f.type === "file" && policy.document)) && !already.has(f.id),
+          (f) =>
+            !f.filled &&
+            !already.has(f.id) &&
+            (f.suggested ||
+              (f.type === "file" && policy.document && /r[eé]sum[eé]|\bcv\b|curriculum/i.test(f.label))),
         );
         if (!field) break;
         if (run.completed.has(field.id)) return needs("A field changed. Check your answers.");

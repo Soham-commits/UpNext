@@ -134,6 +134,7 @@ test("auto apply completes a form with menus, choices and terms, and sends it on
   assert.equal(sent[0].privacy, true);
   assert.equal(sent[0].news, false);
   assert.equal(sent[0].resume, "cv.pdf");
+  assert.equal(sent[0].cover, undefined);
 });
 
 test("auto apply stops and names what is missing instead of guessing", browser, async (t) => {
