@@ -4,7 +4,7 @@ import { createIdentity, authenticate, changePassword } from "./accounts.js";
 import { hash, openStore } from "./store.js";
 import { scheduler } from "./schedule.js";
 import { details, findJobs, github, parseListing, Problem } from "./sources.js";
-import { assist, deliver } from "./providers.js";
+import { assist, connect, deliver, disconnect, draftEmails, write } from "./providers.js";
 import { blank } from "../src/app/domain.js";
 
 export async function bodyOf(req) {
@@ -32,6 +32,8 @@ export function createApi({
   clock = true,
   readBoard,
   openBrowser,
+  askModel,
+  makeMail,
   hosted,
   store = openStore(directory),
 } = {}) {
@@ -247,6 +249,7 @@ export function createApi({
             agent,
             hosted,
             readBoard,
+            askModel,
             background,
             owner: id,
             session: selector,
@@ -332,10 +335,18 @@ export function createApi({
           res.setHeader("Content-Type", "application/octet-stream");
           return res.end(file.content);
         }
-        limit(id + route, route === "POST deliver" ? 4 : 30);
+        limit(id + route, route === "POST deliver" ? 12 : 30);
+        const models = { request: askModel };
         if (route === "POST run") return send(await worker.run(id, body.id));
-        if (route === "POST deliver") return send(await deliver(store, id, body));
-        if (route === "POST assist") return send(await assist(body));
+        if (route === "POST deliver") return send(await deliver(store, id, body, makeMail));
+        if (route === "POST assist") return send(await assist(store, id, body, models));
+        if (route === "POST write") return send(await write(store, id, body, models));
+        if (route === "POST outreach") return send(await draftEmails(store, id, body, models));
+        if (route === "POST connect") {
+          limit(id + route + ":try", 6);
+          return send(await connect(store, id, body, { ...models, make: makeMail }));
+        }
+        if (route === "POST disconnect") return send(disconnect(store, id, body));
         throw new Problem("Unknown request.", 404);
       } catch (e) {
         if (e.retry && hosted) throw e;

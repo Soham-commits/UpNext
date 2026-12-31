@@ -693,9 +693,18 @@ test("a narrow search shows labelled close matches and auto-applies only to the 
   await page.getByText("1 close match", { exact: true }).waitFor();
   assert.equal(await front.getByText("Related role", { exact: true }).count(), 0);
   await page.getByRole("button", { name: /^Swipe settings/ }).click();
-  await page.getByRole("button", { name: /^Auto apply/ }).last().click();
-  await page.getByRole("dialog").getByRole("checkbox", { name: /may share my contact details/ }).check();
-  await page.getByRole("dialog").getByRole("checkbox", { name: /privacy terms/ }).check();
+  await page
+    .getByRole("button", { name: /^Auto apply/ })
+    .last()
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("checkbox", { name: /may share my contact details/ })
+    .check();
+  await page
+    .getByRole("dialog")
+    .getByRole("checkbox", { name: /privacy terms/ })
+    .check();
   if (process.env.UPNEXT_QA_DIR)
     await page.screenshot({ path: process.env.UPNEXT_QA_DIR + "/auto-apply.png" });
   await page.getByRole("dialog").getByRole("button", { name: "Enable auto apply", exact: true }).click();

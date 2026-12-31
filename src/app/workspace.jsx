@@ -19,7 +19,7 @@ import { Home, Notifications, Tracker, Routines } from "./activity.jsx";
 import { Jobs, AddJob } from "./jobs.jsx";
 import { JobDetail } from "./opportunity.jsx";
 import { Profile } from "./profile.jsx";
-import { Outreach, Composer } from "./outreach.jsx";
+import { AutoEmail, Outreach, Composer, GmailDialog } from "./outreach.jsx";
 import "./workspace.css";
 import "./deck.css";
 
@@ -105,6 +105,7 @@ function useAccount(initial, toast, edits, exit) {
           fresh.version !== prev.version ||
           fresh.hasCode !== prev.hasCode ||
           JSON.stringify(fresh.tasks) !== JSON.stringify(prev.tasks) ||
+          JSON.stringify(fresh.connections) !== JSON.stringify(prev.connections) ||
           JSON.stringify(fresh.documents) !== JSON.stringify(prev.documents)
         )
           replace(fresh);
@@ -196,7 +197,6 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
       );
     }),
     [feed, setFeed] = useState(null);
-  const [credentials, connect] = useState({ email: "", password: "", key: "", model: "gpt-4.1-mini" });
   const [recent, remember] = useState(null);
   const formRequest = useRef(initial.pending && page === "apply" ? arg : "");
   const main = useRef(),
@@ -334,7 +334,12 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
     return save((d) => {
       const old = d.tracks.find((t) => sameJob(t.job, job));
       if (old?.stage === stage) return d;
-      const moved = moveTrack(old || makeTrack(job, "Found"), stage);
+      // Keep what UpNext wrote with the job after its application is closed.
+      const written = user.tasks?.find((t) => t.job === old?.job.id)?.written;
+      const moved = {
+        ...moveTrack(old || makeTrack(job, "Found"), stage),
+        ...(written ? { written } : {}),
+      };
       const tracks = old ? d.tracks.map((t) => (t === old ? moved : t)) : [moved, ...d.tracks];
       return applyNotice(
         { ...d, tracks },
@@ -411,8 +416,6 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
     startSearch,
     startTour,
     back: back.current,
-    credentials,
-    connect,
   };
   const View = guest
     ? page === "job" || page === "apply"
@@ -455,6 +458,7 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
           </div>
         </main>
         {!guest && <ApplicationSignal suppressed={!!msg} />}
+        {!guest && <AutoEmail />}
         {msg && !msg.inDialog && (
           <div class={"toast" + (msg.error ? " bad" : "")} role={msg.error ? "alert" : "status"}>
             {!msg.error && <Check />}
@@ -525,6 +529,7 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
       {dialog?.kind === "takeover" && <Takeover key={dialog.job} jobId={dialog.job} live={dialog.live} />}
       {dialog?.kind === "command" && <Command />}
       {dialog?.kind === "add" && <AddJob />}
+      {dialog?.kind === "gmail" && <GmailDialog />}
       {dialog?.kind === "compose" && <Composer {...dialog} />}
       {dialog?.kind === "applied" && (
         <Modal close={close} title="Did you apply?">

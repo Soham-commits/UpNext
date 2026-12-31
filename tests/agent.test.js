@@ -241,5 +241,8 @@ test("approved answers are exact matches and cannot silently settle sensitive qu
     assert.equal(check(question), undefined, question);
   assert.equal(check("Where do you work?", "Where do you study?"), undefined);
   assert.deepEqual(check("Can you use Excel?"), { source: "Approved answer", value: "Yes" });
-  assert.equal(suggestion({ type: "text", label: "First name" }, { name: "Three Part Name" }), undefined);
+  const named = (label) => suggestion({ type: "text", label }, { name: "Three Part Name" })?.value;
+  assert.equal(named("First name"), "Three");
+  assert.equal(named("Last name"), "Part Name");
+  assert.equal(suggestion({ type: "text", label: "Last name" }, { name: "One" }), undefined);
 });

@@ -12,15 +12,17 @@ body {
   background: #f5f5f7;
   color: #1d1d1f;
   font:
-    400 1.0625rem/1.55 "Inter Tight",
+    480 1.0625rem/1.5 "Inter Tight",
     Arial,
     sans-serif;
+  letter-spacing: -0.006em;
+  -webkit-font-smoothing: antialiased;
 }
 a {
   color: inherit;
 }
 a:focus-visible {
-  outline: 3px solid #0a66ff;
+  outline: 3px solid #526ce5;
   outline-offset: 3px;
 }
 header,
@@ -43,13 +45,17 @@ header {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 1.25rem;
-  font-weight: 650;
+  font-size: 1.5rem;
+  font-weight: 785;
+  letter-spacing: -0.055em;
+  line-height: 1;
   text-decoration: none;
 }
 .pill {
   display: inline-block;
-  padding: 0.55rem 1.1rem;
+  padding: 0.7rem 1.35rem;
+  font-size: 0.9375rem;
+  line-height: 1.4;
   border-radius: 99px;
   background: #1d1d1f;
   color: #fff;
@@ -72,9 +78,9 @@ h1 {
   max-width: 16em;
   margin: 1rem 0;
   font-size: clamp(2.25rem, 7vw, 4rem);
-  font-weight: 600;
-  letter-spacing: -0.04em;
-  line-height: 1.02;
+  font-weight: 525;
+  letter-spacing: -0.052em;
+  line-height: 1.05;
   text-wrap: balance;
 }
 h2 {
@@ -94,7 +100,7 @@ li {
 .fact {
   margin-top: 2rem;
   padding: 1.25rem;
-  border-radius: 1rem;
+  border-radius: 20px;
   background: #fff;
 }
 li + li {
@@ -133,7 +139,7 @@ li + li {
   display: block;
   height: 100%;
   padding: 1.25rem;
-  border-radius: 1rem;
+  border-radius: 20px;
   background: #fff;
   text-decoration: none;
 }

@@ -131,7 +131,8 @@ export function suggestion(field, profile) {
       return;
     const name = trim(profile.name).split(/\s+/);
     if (contact === "first" || contact === "last") {
-      if (name.length === 2) value = name[contact === "first" ? 0 : 1];
+      // Everything after the first word is the surname, so nothing is lost.
+      if (name.length > 1) value = contact === "first" ? name[0] : name.slice(1).join(" ");
     } else value = profile[contact];
     if (contact === "github" && /^[a-z\d-]{1,39}$/i.test(value || ""))
       value = "https://github.com/" + value;

@@ -13,6 +13,7 @@ const id = (n) => `ef1248be-f228-435f-bb88-1d057af6bc0${n}`;
 const extras = {
   1: `<label>Why this team? *<textarea name="why" required></textarea></label>
 <label>Notice period in weeks *<select name="notice" required><option value="">Select</option><option>None</option><option>Four</option></select></label>`,
+  2: `<label>What interests you about this role? *<textarea name="why" required></textarea></label>`,
   3: `<label>Favourite book *<input name="book" required></label>`,
 };
 const titles = ["Analyst", "Designer", "Recruiter", "Accountant", "Buyer", "Planner"];
@@ -116,7 +117,14 @@ for (const width of [1440, 390])
           ...credentials,
           data: {
             prefs: { role: "", sources: ["lever:paytm"] },
-            profile: { name: "Alex Rao", email: "alex@example.test", phone: "5550011", answers: [] },
+            profile: {
+              name: "Alex Rao",
+              email: "alex@example.test",
+              phone: "5550011",
+              answers: [],
+              summary: "I spent three years running events. I like clear plans.",
+              skills: "Planning",
+            },
           },
           document: { name: "offline.txt", content: Buffer.from("Résumé").toString("base64") },
         },
@@ -159,7 +167,8 @@ for (const width of [1440, 390])
       const answerOne = async (first) => {
         const title = await modal.locator(".takeover-role strong").innerText();
         if (title === "Designer") {
-          await modal.getByLabel("Why this team?").fill("I admire the product.");
+          // UpNext wrote the open answer itself and only asks for the fact.
+          assert.equal(await modal.getByLabel("Why this team?").count(), 0);
           await modal.getByLabel("Notice period in weeks").selectOption("Four");
         } else {
           assert.equal(title, "Accountant");
@@ -180,7 +189,8 @@ for (const width of [1440, 390])
       assert.notEqual(one, two);
       for (let i = 0; sent.length < 6 && i < 200; i++) await page.waitForTimeout(150);
       assert.deepEqual(sent.map((s) => s.n).sort(), [0, 1, 2, 3, 4, 5]);
-      assert.equal(sent.find((s) => s.n === 1).why, "I admire the product.");
+      assert.equal(sent.find((s) => s.n === 1).why.includes("I spent three years running events."), true);
+      assert.match(sent.find((s) => s.n === 2).why, /three years running events/);
       assert.equal(sent.find((s) => s.n === 1).notice, "Four");
       assert.equal(sent.find((s) => s.n === 3).book, "Middlemarch");
       assert.ok(sent.every((s) => s.resume === "offline.txt" && s.email === "alex@example.test"));

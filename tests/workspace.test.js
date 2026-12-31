@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { openStore } from "../server/store.js";
 import { createApi } from "../server/api.js";
-import { assist, deliver } from "../server/providers.js";
+import { connect, deliver, disconnect, draftEmails } from "../server/providers.js";
 import { blank, makeTrack, initialPrefs } from "../src/app/domain.js";
 
 const document = { name: "My CV.txt", content: Buffer.from("My experience").toString("base64") };
@@ -23,14 +23,13 @@ function fixture(t) {
     doc: user.documents[0].id,
     body: "Is this still open?",
   };
+  store.connect(user.id, "gmail", { email: "sender@example.test", password: "sample-credential" });
   return {
     store,
     user: store.save(user.id, { ...user.data, letters: [letter] }, 1),
     options: {
       version: 2,
       letterId: "1",
-      email: "sender@example.test",
-      password: "sample-credential",
       confirm: true,
     },
   };
@@ -74,7 +73,7 @@ test("no mail without explicit approval; successful send keeps history and block
   const current = store.get(user.id);
   assert.equal(current.data.letters[0].status, "Sent");
   assert.equal(current.data.tracks.length, 0);
-  assert.equal(JSON.stringify(current).includes(options.password), false);
+  assert.equal(JSON.stringify(current).includes("sample-credential"), false);
   const copy = store.save(user.id, user.data, current.version);
   await assert.rejects(
     () => deliver(store, user.id, { ...options, version: copy.version }, transport),
@@ -117,23 +116,66 @@ test("example messages and missing documents are blocked before the provider is 
     /attachment/,
   );
 });
-test("the AI payload excludes profile contact fields and takes no external actions", async () => {
-  const result = await assist(
-    {
-      key: "for-test-only",
-      model: "sample",
-      profile: { name: "A", phone: "private", email: "private", answers: ["private"] },
-      job: { title: "Account manager", url: "private" },
-      instruction: "draft",
+test("Gmail is checked before it is saved, and the password never comes back", async (t) => {
+  const { store, user } = fixture(t);
+  const body = { kind: "gmail", email: "Me@gmail.com", password: "abcd efgh ijkl mnop" };
+  const refuse = () => ({
+    verify: async () => {
+      throw Object.assign(Error("no"), { code: "EAUTH" });
     },
-    async (url, request) => {
-      assert.equal(url, "https://api.openai.com/v1/responses");
-      assert.doesNotMatch(request.body, /private|for-test-only/);
-      assert.equal(JSON.parse(request.body).store, false);
-      return { output: [{ content: [{ type: "output_text", text: "Message to review" }] }] };
-    },
+    close() {},
+  });
+  store.connect(user.id, "gmail", null);
+  await assert.rejects(() => connect(store, user.id, { ...body, password: "short" }), /16-letter/);
+  await assert.rejects(() => connect(store, user.id, body, { make: refuse }), /didn’t accept/);
+  assert.deepEqual(store.get(user.id).connections, {});
+  let used;
+  const make = (email, password) => ((used = [email, password]), { verify: async () => true, close() {} });
+  const saved = await connect(store, user.id, body, { make });
+  assert.deepEqual(used, ["me@gmail.com", "abcdefghijklmnop"]);
+  assert.deepEqual(saved.connections, { gmail: "me@gmail.com" });
+  assert.doesNotMatch(JSON.stringify(saved), /abcdefgh/);
+  assert.deepEqual(disconnect(store, user.id, { kind: "gmail" }).connections, {});
+  assert.equal(store.connection(user.id, "gmail"), null);
+});
+
+test("automatic email needs permission, and writes once per address", async (t) => {
+  const { store, user } = fixture(t);
+  let state = store.save(user.id, { ...user.data, letters: [] }, user.version);
+  const contacts = [
+    { to: "Asha@north.test", company: "North" },
+    { to: "jobs@fold.press", company: "Fold Press", title: "Editor" },
+  ];
+  state = await draftEmails(store, user.id, { contacts, version: state.version });
+  assert.deepEqual(state.data.letters.map((l) => l.to).sort(), ["asha@north.test", "jobs@fold.press"]);
+  state = await draftEmails(store, user.id, { contacts, version: state.version });
+  assert.equal(state.data.letters.length, 2);
+  await assert.rejects(
+    () => draftEmails(store, user.id, { contacts: [{ to: "bad", company: "A" }], version: state.version }),
+    /Check the address/,
   );
-  assert.equal(result.text, "Message to review");
+  const sent = [];
+  const transport = () => ({ sendMail: async (mail) => sent.push(mail.to), close() {} });
+  const send = (letter) =>
+    deliver(
+      store,
+      user.id,
+      { letterId: letter.id, confirm: true, auto: true, version: store.get(user.id).version },
+      transport,
+    );
+  await assert.rejects(() => send(state.data.letters[0]), /Turn on/);
+  const on = { auto: true, document: "", since: new Date().toISOString() };
+  state = store.save(user.id, { ...state.data, outreach: on }, state.version);
+  state = await send(state.data.letters[0]);
+  const again = {
+    ...state.data.letters.find((l) => l.status === "Sent"),
+    id: "copy",
+    status: "Draft",
+    body: "Hi",
+  };
+  store.save(user.id, { ...state.data, letters: [again, ...state.data.letters] }, state.version);
+  await assert.rejects(() => send(again), /already written/);
+  assert.equal(sent.length, 1);
 });
 
 function requestFor(api) {

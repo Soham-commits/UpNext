@@ -53,6 +53,8 @@ for (const module of [
   "start",
   "store",
   "providers",
+  "ai",
+  "writer",
 ])
   include("server/" + module + ".js");
 include("src/app/domain.js");

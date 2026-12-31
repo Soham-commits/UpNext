@@ -32,11 +32,14 @@ See [Job sources and live applications](job-sources.md) for provider coverage, f
 - Upload a résumé or LinkedIn export as PDF, DOCX or TXT up to 5 MB, or import public GitHub details. Review extracted fields. Scans may need manual entry.
 - Swipe right or choose **Apply** to start preparing. On a supported form, check the live browser view, review what to share, pause or take control, then decide whether to submit. Other applications open on the employer’s site. A form session can close after 15 minutes of inactivity. Save your draft before leaving.
 - The optional desktop helper in **Profile → Connections & AI** transfers selected contact details to supported forms. Keep the draft open. The helper checks the original tab again before filling and stores only transfer references and field names for up to ten minutes. Changing profiles, closing or reloading the draft cancels the transfer. Review and submit on the employer’s site yourself. Use **I’ve submitted it** after the employer confirms.
-- Optional [Gmail app passwords](https://support.google.com/accounts/answer/185833) and [OpenAI keys](https://platform.openai.com/api-keys) stay in tab memory and pass through the server when used. Review each request. AI charges may apply. When opening an email draft in another app, attach files there yourself.
+- Connect Gmail and AI once in **Profile → Connections & AI**. UpNext signs in to Gmail, or asks the AI for one word, before it saves anything. A connection stays with the profile until you disconnect it. The hosted app encrypts it with the profile. A local copy keeps it in the SQLite file. It is never sent back to the browser or included in an export.
+- Gmail needs a [Google app password](https://support.google.com/accounts/answer/185833). AI needs a [Google Gemini key](https://aistudio.google.com/apikey), which has a free plan, or an [OpenAI key](https://platform.openai.com/api-keys), which is billed. Google may use free-plan requests to improve its products.
+- With **Write open answers for me** on, UpNext answers questions such as “Why do you want to join us?” itself. Without AI it uses your own summary and the skills a posting shares with you. With AI it sends your name, city, summary, skills, experience and education, plus the question and posting, never your email, phone or saved answers. A factual answer needs a matching line in your profile. Pay, visas, legal, health, availability and references are always yours to answer. A required demographic question gets its “prefer not to say” option, or is asked. Every written answer is listed on the job’s page.
+- **Outreach → Automatic email** writes and sends one email to each address you add, and to addresses printed in postings you save or apply to after turning it on. It sends up to 20 a day while UpNext is open. When opening an email in another app, attach files there yourself.
 
 ## Scheduled searches
 
-The worker checks schedules every 30 seconds in the chosen time zone. It can catch up later the same day. It can search, save matches and prepare drafts. Save and draft runs take up to ten untracked results, skipping passed jobs and explicit graduation-year conflicts. It never submits a form or sends outreach. The browser tab can close. Local routines pause when your computer sleeps, shuts down or stops running UpNext.
+The worker checks schedules every 30 seconds in the chosen time zone. It can catch up later the same day. It can search, save matches and prepare drafts. Save and draft runs take up to ten untracked results, skipping passed jobs and explicit graduation-year conflicts. A routine never submits a form or sends outreach. The browser tab can close. Local routines pause when your computer sleeps, shuts down or stops running UpNext.
 
 An always-on deployment would need a running Node process, a private persistent volume and HTTPS. A static upload cannot run schedules or protect profiles. The local launcher binds to localhost. A phone or classmate on another device cannot use your localhost URL. The application browser accepts only local connections from the same computer. Keep this installation private.
 
@@ -44,6 +47,7 @@ An always-on deployment would need a running Node process, a private persistent 
 | --- | --- |
 | `HOST` and `PORT` | Source server listening address and port. Defaults are `localhost` and `4173`. The ZIP always uses localhost. |
 | `UPNEXT_DATA_DIR` | Private writable SQLite directory. Keep outside publicly served files. |
+| `UPNEXT_AI_KEY` | Optional Gemini, OpenAI or Vercel AI Gateway key shared by everyone who hasn’t connected their own. `UPNEXT_AI_MODEL` picks the model. |
 | `UPNEXT_HTTPS=1` | Require secure cookies behind a trusted HTTPS proxy that preserves the original Host header. |
 
 ## Source checks

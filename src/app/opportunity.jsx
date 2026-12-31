@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { listingReference, startApplication, timeSince, postingAgeNote } from "./browse.js";
 import {
+  LoaderCircle,
   ArrowRight,
   ArrowLeft,
   ArrowUpRight,
@@ -170,25 +171,19 @@ function TrackNotes({ job, item }) {
   );
 }
 export function Assist({ job, task, receive }) {
-  const { credentials, data } = useApp();
-  const [show, ask] = useState(false),
-    [loading, busy] = useState(false),
+  const { user } = useApp();
+  const [loading, busy] = useState(false),
     [err, error] = useState("");
-  if (!credentials.key) return null;
+  const fit = task === "fit";
+  if (fit && !user.connections?.ai) return null;
   async function submit() {
     busy(true);
     error("");
-    const { name, summary, experience, education, skills } = data.profile;
     try {
-      const result = await api("assist", {
-        model: credentials.model,
-        key: credentials.key,
-        profile: { name, summary, experience, education, skills },
-        job: { title: job.title, company: job.company, description: job.description, skills: job.skills },
-        instruction: task,
-      });
-      ask(false);
-      receive(result.text);
+      const { title, company, location, description, skills } = job;
+      const details = { title, company, location, description, skills };
+      if (fit) receive((await api("assist", { job: details })).text);
+      else receive(await api("write", { job: details, purpose: task }));
     } catch (e) {
       error(e.message);
     } finally {
@@ -197,27 +192,11 @@ export function Assist({ job, task, receive }) {
   }
   return (
     <>
-      <button type="button" class="text-link" onClick={() => ask(true)}>
-        <Sparkles />
-        {task === "fit" ? "Explain with AI" : "Write with AI"}
+      <button type="button" class="text-link" disabled={loading} onClick={submit}>
+        {loading ? <LoaderCircle class="spin" /> : <Sparkles />}
+        {loading ? "Writing…" : fit ? "Explain my match" : "Write it for me"}
       </button>
-      {show && (
-        <Modal title="Use your AI key?" close={() => ask(false)} locked={loading}>
-          <div class="stack">
-            <p>
-              This sends your name, summary, experience, education, skills and job details to OpenAI using{" "}
-              {credentials.model}. Your provider may charge you.
-            </p>
-            {task !== "fit" && (
-              <p>The new text will replace the current draft. Review the details before sharing.</p>
-            )}
-            <ErrorText>{err}</ErrorText>
-            <Button onClick={submit} busy={loading}>
-              Use my key
-            </Button>
-          </div>
-        </Modal>
-      )}
+      <ErrorText>{err}</ErrorText>
     </>
   );
 }
@@ -414,11 +393,13 @@ function Application({ job, item }) {
       <section class="panel stack">
         <div class="split">
           <h2>Application draft</h2>
-          <Assist task="draft" job={job} receive={(body) => set({ ...draft, body })} />
+          <Assist
+            task="Application"
+            job={job}
+            receive={({ subject, body }) => set({ ...draft, subject, body })}
+          />
         </div>
-        <p class="hint">
-          Add a specific example from your experience. Save your draft to keep it across visits.
-        </p>
+        <p class="hint">Written from your profile. Change anything, then save the draft to keep it.</p>
         <Field label="Subject" maxLength={240} {...bind("subject")} />
         <Field label="Cover letter" rows={10} as="textarea" maxLength={16000} {...bind("body")} />
         <DocumentSelect {...bind("doc")} />
@@ -559,6 +540,7 @@ export function JobDetail() {
     ageNote = postingAgeNote(job);
   const eligible = item?.stage === "Preparing" && !item?.history.some((h) => h.stage === "Applied");
   const task = user.tasks?.find((t) => t.job === item?.job.id);
+  const written = task?.written || item?.written;
   const guarded = task && ["confirmed", "attempted", "running"].includes(task.status);
   const canOpen = eligible && !expired && !guarded && !!portalTarget(item.job);
   const sourceName =
@@ -725,6 +707,17 @@ export function JobDetail() {
                 {job.skills && <p class="muted">{job.skills}</p>}
               </section>
             </>
+          )}
+          {written?.length > 0 && (
+            <section class="panel stack">
+              <h3>Answers UpNext wrote</h3>
+              {written.map((w) => (
+                <div key={w.question}>
+                  <small>{w.question}</small>
+                  <p class="prose">{w.answer}</p>
+                </div>
+              ))}
+            </section>
           )}
           {letters.length > 0 && (
             <section class="panel">

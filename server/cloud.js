@@ -11,6 +11,8 @@ const repeatable = new Set([
   "applications/cancel",
   "applications/next",
   "applications/resume",
+  "connect",
+  "disconnect",
 ]);
 // Keep the public job cache and request limits warm. A request owns the only
 // handle to its temporary private database. Never cache a logged-in response.

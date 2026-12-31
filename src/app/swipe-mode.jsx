@@ -12,24 +12,26 @@ const modes = [
     "submit",
     Zap,
     "Auto apply",
-    "Fill and submit the form once. Pause if a login or an answer you haven’t saved is needed.",
+    "Fill, write and submit from start to end. Ask only for a login or something it can’t know.",
   ],
 ];
 
 export function SwipeMode() {
-  const { data, documents, save, saving, guest, dialogError } = useApp();
+  const { user, data, documents, save, saving, guest, dialogError } = useApp();
   const active = data.automation?.mode || "review";
   const [shown, show] = useState(false),
     [choice, set] = useState(active),
     [doc, select] = useState(""),
     [allowed, consent] = useState(false),
-    [terms, accept] = useState(false);
+    [terms, accept] = useState(false),
+    [writes, write] = useState(true);
   if (guest) return null;
   const on = active !== "review";
   const begin = () => {
     set(active);
     consent(false);
     accept(!!data.automation?.terms);
+    write(data.automation?.writes !== false);
     select((documents.find((d) => d.id === data.automation?.document) || documents[0])?.id || "");
     show(true);
   };
@@ -42,6 +44,7 @@ export function SwipeMode() {
         mode: choice,
         document: choice === "review" ? "" : doc,
         terms: choice === "submit" && terms,
+        writes: choice !== "review" && writes,
       },
     }));
     if (ok) close();
@@ -121,6 +124,11 @@ export function SwipeMode() {
                   When I swipe right or tap Apply on a card, UpNext may share my contact details, approved
                   answers{doc ? " and selected résumé" : ""} with that employer
                   {choice === "submit" ? " and submit a complete form without another review" : ""}.
+                </CheckField>
+                <CheckField checked={writes} onChange={write}>
+                  Write open answers for me, like “Why do you want to join us?”, using my profile
+                  {user.connections?.ai ? " and " + user.connections.ai : ""}. Facts it can’t find are still
+                  asked.
                 </CheckField>
                 {choice === "submit" && (
                   <CheckField checked={terms} onChange={accept}>

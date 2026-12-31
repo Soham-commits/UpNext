@@ -1349,6 +1349,29 @@ export function notice(title, body, to = "home", now = new Date().toISOString())
 export function applyNotice(state, item) {
   return { ...state, notices: [item, ...state.notices].slice(0, 200) };
 }
+// An address the employer printed in the posting for applicants. Addresses for
+// complaints, accommodations or fraud reports are not for job seekers.
+export function contactEmail(job) {
+  if (job?.contact) return job.contact;
+  const text = trim(job?.description);
+  for (const found of text.matchAll(/[\w.+-]{1,64}@[a-z\d-]+(?:\.[a-z\d-]+)+/gi)) {
+    const email = found[0].replace(/\.+$/, "").toLowerCase();
+    const [name, domain] = email.split("@");
+    if (/^(?:no-?reply|do-?not-?reply|privacy|legal|security|support|press|abuse|dpo|accommodations?|accessibility)/.test(name))
+      continue;
+    if (/^example\.|\.(?:example|test|invalid)$/.test(domain)) continue;
+    const before = text.slice(Math.max(0, found.index - 170), found.index);
+    const near = before + text.slice(found.index, found.index + 130);
+    if (/accommodat|disabilit|accessib|fraud|scam|phish|imperson|legitimate|unsolicited|agenc|data protection|privacy|only (?:contact|email|reach)|official (?:email|domain)/i.test(near))
+      continue;
+    if (
+      /^(?:careers?|jobs?|hr|hiring|talent|recruit\w*|people|resumes?|cv|apply|join\w*|work)\b/.test(name) ||
+      /\b(?:apply|send|email|e-mail|mail|write|share|drop|contact|reach)\b/i.test(before)
+    )
+      return email;
+  }
+  return "";
+}
 export function applicationText(job, profile, inquiry = false) {
   const name = profile.name || "",
     company = job.company || "",
@@ -1357,27 +1380,25 @@ export function applicationText(job, profile, inquiry = false) {
   const subject = inquiry
     ? title
       ? `Opportunities in ${title}`
-      : "Upcoming opportunities"
+      : company
+        ? `Are you hiring at ${company}?`
+        : "Upcoming opportunities"
     : `Application for the ${title} role`;
   const intro = inquiry
-    ? `I’m interested in ${title || "working with your team"}. Are you hiring for any related positions now or in the next few months?`
-    : `I’d like to apply for the ${title} position${company ? " at " + company : ""}.`;
+    ? `I’m looking for work${title ? " in " + title : ""} and wanted to ask you directly. Are you hiring${company ? " at " + company : ""} now, or do you expect to in the next few months?`
+    : `I’m applying for the ${title} role${company ? " at " + company : ""}.`;
   const highlights = parts(profile.skills)
     .filter((s) => mentionsSkill(job, s))
     .slice(0, 4);
-  const skills = highlights.length ? `My experience includes ${highlights.join(", ")}.` : "";
+  const skills = highlights.length
+    ? `Your posting mentions ${highlights.join(", ")}. I’ve got experience with ${highlights.length > 1 ? "those" : "that"}.`
+    : "";
   const end = inquiry
-    ? "I’d appreciate any guidance on the best way to apply."
-    : "I’d welcome the chance to discuss how I could contribute to the team.";
+    ? "If someone else looks after hiring, I’d be grateful if you could point me to them."
+    : "If it looks like a match, I’m happy to talk whenever suits you.";
   return {
     subject,
-    body: [
-      `Hello ${who},`,
-      intro,
-      profile.summary || skills,
-      end,
-      `Thank you for your time,${name ? "\n" + name : ""}`,
-    ]
+    body: [`Hello ${who},`, intro, profile.summary, skills, end, `Thank you,${name ? "\n" + name : ""}`]
       .filter(Boolean)
       .join("\n\n"),
   };

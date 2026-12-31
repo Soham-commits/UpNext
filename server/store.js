@@ -5,6 +5,7 @@ import { mkdirSync, chmodSync } from "node:fs";
 import { resolve } from "node:path";
 import { Problem, queryOf } from "./sources.js";
 import { validateRoutine } from "./schedule.js";
+import { sharedKey } from "./ai.js";
 import { stages, initialPrefs, openingKey, canonical } from "../src/app/domain.js";
 export const hash = (token) => createHash("sha256").update(token).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
@@ -126,10 +127,20 @@ export function validState(data) {
     data.automation !== undefined &&
     (!["review", "fill", "submit"].includes(data.automation?.mode) ||
       typeof data.automation.document !== "string" ||
-      (data.automation.terms !== undefined && typeof data.automation.terms !== "boolean") ||
+      ["terms", "writes"].some(
+        (k) => data.automation[k] !== undefined && typeof data.automation[k] !== "boolean",
+      ) ||
       data.automation.document.length > 80)
   )
     throw new Problem("Choose how a right swipe should work.");
+  if (
+    data.outreach !== undefined &&
+    (typeof data.outreach?.auto !== "boolean" ||
+      typeof data.outreach.document !== "string" ||
+      data.outreach.document.length > 80 ||
+      Number.isNaN(Date.parse(data.outreach.since)))
+  )
+    throw new Problem("Choose how UpNext should email employers.");
   data.routines.forEach(validateRoutine);
   const json = JSON.stringify(data);
   if (Buffer.byteLength(json) > 5_000_000)
@@ -156,6 +167,7 @@ export function openStore(
     CREATE TABLE IF NOT EXISTS applications(owner TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
       job TEXT NOT NULL, task TEXT NOT NULL, session TEXT NOT NULL, token TEXT, status TEXT NOT NULL, message TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(owner,job));
     CREATE TABLE IF NOT EXISTS application_attempts(owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,job TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(owner,job));
+    CREATE TABLE IF NOT EXISTS connections(owner TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,kind TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(owner,kind));
     CREATE TABLE IF NOT EXISTS deliveries(owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,signature TEXT,created TEXT,status TEXT,PRIMARY KEY(owner,signature));`);
   // A waiting application keeps what was agreed when the card was swiped. A
   // paused one keeps the questions the employer still needs answered.
@@ -189,9 +201,12 @@ export function openStore(
   // included in account JSON, notifications, exports, or another tab.
   function tasks(id) {
     const rows = query(
-      "SELECT a.job,a.task,a.status,a.message,a.updated,a.questions,b.created AS attempted FROM applications a LEFT JOIN application_attempts b ON a.owner=b.owner AND a.job=b.job WHERE a.owner=? ORDER BY a.updated DESC",
+      "SELECT a.job,a.task,a.status,a.message,a.updated,a.questions,a.request,b.created AS attempted FROM applications a LEFT JOIN application_attempts b ON a.owner=b.owner AND a.job=b.job WHERE a.owner=? ORDER BY a.updated DESC",
     ).all(id);
-    return rows.map(({ attempted: attempt, questions, ...row }) => {
+    return rows.map(({ attempted: attempt, questions, request, ...entry }) => {
+      // Show what UpNext wrote, never the rest of the private request.
+      const written = request && JSON.parse(request).written;
+      const row = written?.length ? { ...entry, written } : entry;
       if (attempt && row.status !== "confirmed")
         return {
           ...row,
@@ -234,8 +249,23 @@ export function openStore(
     return {
       ...row,
       data,
+      connections: connected(id),
       tasks: tasks(id),
       documents: query("SELECT id,name,size,type FROM documents WHERE owner=? ORDER BY rowid DESC").all(id),
+    };
+  }
+  const connection = (id, kind) =>
+    JSON.parse(
+      query("SELECT value FROM connections WHERE owner=? AND kind=?").get(id, kind)?.value || "null",
+    );
+  // The app only learns that something is connected, never the secret itself.
+  function connected(id) {
+    const mail = connection(id, "gmail"),
+      ai = connection(id, "ai");
+    const lent = ai ? null : sharedKey();
+    return {
+      ...(mail ? { gmail: mail.email } : {}),
+      ...(ai ? { ai: ai.name } : lent ? { ai: lent.name, shared: true } : {}),
     };
   }
   function upload(id, file) {
@@ -266,6 +296,11 @@ export function openStore(
     empty: () => !query("SELECT 1 FROM workspaces LIMIT 1").get(),
     catalog,
     get,
+    connection,
+    connect: (id, kind, value) =>
+      value
+        ? query("INSERT OR REPLACE INTO connections VALUES(?,?,?)").run(id, kind, JSON.stringify(value))
+        : query("DELETE FROM connections WHERE owner=? AND kind=?").run(id, kind),
     upload,
     identity: (name) => query("SELECT owner,salt,digest FROM identities WHERE name=?").get(name),
     archive: (id) => JSON.parse(query("SELECT data FROM archive WHERE owner=?").get(id)?.data || "null"),

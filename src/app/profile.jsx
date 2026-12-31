@@ -14,6 +14,8 @@ import {
   Settings2,
   LogOut,
   Compass,
+  CircleCheck,
+  ChevronRight,
 } from "lucide-preact";
 import {
   Button,
@@ -43,6 +45,7 @@ import {
   boardPattern,
   maxBoards,
 } from "./domain.js";
+import { hosted } from "./environment.js";
 import { ChangePassphrase } from "./access.jsx";
 import { FormHelper } from "./opportunity.jsx";
 import { api, cleanProfile, profileError, download, documentBlob, githubData, fillGaps } from "./client.js";
@@ -401,7 +404,12 @@ function Answers() {
                 maxLength={200}
                 value={shown(q.id)}
                 onValue={(value) => edit({ ...common, [q.id]: value })}
-                options={q.options && [["", "Ask me each time"], ...q.options.map((o) => (Array.isArray(o) ? o : [o, o]))]}
+                options={
+                  q.options && [
+                    ["", "Ask me each time"],
+                    ...q.options.map((o) => (Array.isArray(o) ? o : [o, o])),
+                  ]
+                }
               />
             ))}
           </div>
@@ -488,133 +496,195 @@ function Answers() {
     </>
   );
 }
-export function Connections({ mailOnly = false, done }) {
-  const { credentials, connect, toast } = useApp();
-  const [form, set] = useState(credentials);
-  const bind = (key) => ({ value: form[key], onValue: (v) => set({ ...form, [key]: v }) });
-  const secure = window.isSecureContext;
-  const privateHint =
-    "Keys and app passwords stay in this tab until you reload or disconnect. Each request goes through this UpNext server. Only use a host you trust.";
-  if (!secure)
+function Connect({ kind, title, connected, children, action, note, fields }) {
+  const { mutate, saving } = useApp();
+  const [form, set] = useState({}),
+    [err, error] = useState("");
+  const run = (path, body, message) =>
+    mutate(async () => {
+      try {
+        return await api(path, { kind, ...body });
+      } catch (e) {
+        error(e.message);
+        return null;
+      }
+    }, message);
+  if (connected)
     return (
-      <div class="panel">
-        <h2>Secure connection required</h2>
-        <p>Use HTTPS or localhost to enable email or AI.</p>
+      <div class="stack compact">
+        <p class="match">
+          <CircleCheck />
+          <span>
+            {title} is connected{connected === true ? "" : " · " + connected}
+          </span>
+        </p>
+        <p class="hint">{note}</p>
+        <ErrorText>{err}</ErrorText>
+        <div class="actions">
+          <Button
+            kind="outline sm"
+            busy={saving}
+            onClick={() => run("disconnect", {}, title + " disconnected")}
+          >
+            Disconnect
+          </Button>
+        </div>
       </div>
     );
   return (
-    <>
-      <form
-        class={mailOnly ? "stack" : "panel stack"}
-        onSubmit={(e) => {
-          e.preventDefault();
-          connect({ ...credentials, email: trim(form.email), password: trim(form.password) });
-          done?.();
-          toast("Gmail details set for this tab");
-        }}
-      >
-        {!mailOnly && <h2>Email</h2>}
-        <p>
-          Use Gmail to send a reviewed message with your selected résumé. You can also open a draft in your
-          own email app.
-        </p>
-        <p class="hint">{privateHint}</p>
+    <form
+      class="stack"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        error("");
+        if (await run("connect", form, title + " connected")) set({});
+      }}
+    >
+      {children}
+      {fields.map(({ name, ...field }) => (
         <Field
-          label="Gmail address"
-          type="email"
+          key={name}
           autoComplete="off"
           required
-          placeholder="you@gmail.com"
-          {...bind("email")}
-        />
-        <Field
-          label="Google app password"
-          type="password"
-          required
-          autoComplete="off"
-          placeholder="16-character app password"
-          minLength={16}
-          {...bind("password")}
-        />
-        <a
-          class="text-link"
-          href="https://support.google.com/accounts/answer/185833"
-          target="_blank"
-          rel="noreferrer"
-        >
-          How to get an app password <ArrowUpRight />
-        </a>
-        <p class="hint">Use a dedicated app password. Gmail checks it when you send your first message.</p>
-        <div class="actions">
-          <Button type="submit">Use Gmail in this tab</Button>
-          {credentials.password && (
-            <Button
-              kind="outline"
-              onClick={() => {
-                set({ ...form, email: "", password: "" });
-                connect({ ...credentials, email: "", password: "" });
-                toast("Gmail disconnected");
-              }}
-            >
-              Disconnect
-            </Button>
-          )}
-        </div>
-      </form>
-      {!mailOnly && (
-        <form
-          class="panel stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            connect({ ...credentials, key: trim(form.key), model: trim(form.model) });
-            toast("AI enabled for this tab");
+          value={form[name] || ""}
+          onValue={(value) => {
+            error("");
+            set({ ...form, [name]: value });
           }}
-        >
-          <h2>Optional AI</h2>
-          <p>
-            Use your own OpenAI key for job fit explanations and drafts. Each action asks first. Your
-            provider bills you directly.
-          </p>
-          <Field
-            label="OpenAI API key"
-            type="password"
-            autoComplete="off"
-            placeholder="sk-…"
-            required
-            {...bind("key")}
-          />
-          <Field label="Model" required pattern={"[a-zA-Z0-9_.\\-]+"} maxLength={90} {...bind("model")} />
-          <a class="text-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">
-            Manage provider keys <ArrowUpRight />
+          {...field}
+        />
+      ))}
+      <p class="hint">{note}</p>
+      <ErrorText>{err}</ErrorText>
+      <div class="actions">
+        <Button type="submit" busy={saving} disabled={fields.some((f) => !trim(form[f.name]))}>
+          {action}
+        </Button>
+      </div>
+    </form>
+  );
+}
+export function Connections({ mailOnly = false }) {
+  const { user } = useApp();
+  const { gmail, ai, shared } = user.connections || {};
+  if (!window.isSecureContext)
+    return (
+      <div class="panel">
+        <h2>Secure connection required</h2>
+        <p>Use HTTPS or localhost to connect email or AI.</p>
+      </div>
+    );
+  const kept = hosted
+    ? "It’s saved encrypted with your profile, never shown again, and removed when you disconnect."
+    : "It’s saved on this computer with your profile, never shown again, and removed when you disconnect.";
+  const mail = (
+    <Connect
+      kind="gmail"
+      title="Gmail"
+      connected={gmail}
+      action="Check and connect"
+      note={gmail ? "UpNext only uses it to send your emails." : kept}
+      fields={[
+        { name: "email", label: "Gmail address", type: "email", placeholder: "you@gmail.com" },
+        {
+          name: "password",
+          label: "Google app password",
+          type: "password",
+          placeholder: "16 letters",
+          autoComplete: "new-password",
+        },
+      ]}
+    >
+      <p>
+        Google gives UpNext its own 16-letter password, so you never share your normal one. It takes a
+        minute.
+      </p>
+      <ol class="connect-steps">
+        <li>
+          Turn on{" "}
+          <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noreferrer">
+            2-Step Verification
+          </a>{" "}
+          if it’s off.
+        </li>
+        <li>
+          Open{" "}
+          <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">
+            App passwords
           </a>
-          <div class="actions">
-            <Button type="submit" disabled={!trim(form.key) || !trim(form.model)}>
-              Use key in this tab
-            </Button>
-            {credentials.key && (
-              <Button
-                kind="outline"
-                onClick={() => {
-                  set({ ...form, key: "" });
-                  connect({ ...credentials, key: "" });
-                  toast("AI disabled");
-                }}
-              >
-                Disconnect
-              </Button>
-            )}
-          </div>
-        </form>
-      )}
-      {!mailOnly && (
-        <section class="panel stack">
-          <h2>Application forms</h2>
-          <FormHelper />
-        </section>
-      )}
+          , type “UpNext” and choose Create.
+        </li>
+        <li>Paste the 16 letters here.</li>
+      </ol>
+    </Connect>
+  );
+  if (mailOnly) return mail;
+  return (
+    <>
+      <section class="panel stack">
+        <h2>Gmail</h2>
+        {mail}
+      </section>
+      <section class="panel stack">
+        <h2>AI writing</h2>
+        {shared ? (
+          <>
+            <p class="match">
+              <CircleCheck />
+              <span>AI writing is included</span>
+            </p>
+            <p class="hint">
+              To write answers and emails, UpNext sends the question, the job posting and your name, city,
+              summary, skills, experience and education to {ai}. It never sends your email, phone or saved
+              answers.
+            </p>
+            <details class="disclosure">
+              <summary>
+                Use my own key instead <ChevronRight />
+              </summary>
+              <AiKey note={kept} />
+            </details>
+          </>
+        ) : (
+          <AiKey connected={ai} note={kept} />
+        )}
+      </section>
+      <section class="panel stack">
+        <h2>Application forms</h2>
+        <FormHelper />
+      </section>
     </>
   );
 }
+const AiKey = ({ connected, note }) => (
+  <Connect
+    kind="ai"
+    title="AI writing"
+    connected={connected}
+    action="Test and connect"
+    note={
+      (connected ? "" : note + " ") +
+      "Your name, city, summary, skills, experience and education go to the provider with each question and job posting. Your email, phone and saved answers don’t."
+    }
+    fields={[{ name: "key", label: "API key", type: "password", placeholder: "Paste your key" }]}
+  >
+    <p>
+      UpNext already writes simple answers from your profile. With a free Google Gemini key, they fit each
+      job better.
+    </p>
+    <ol class="connect-steps">
+      <li>
+        Open{" "}
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+          Google AI Studio
+        </a>{" "}
+        and choose Create API key.
+      </li>
+      <li>Paste the key here. An OpenAI key works too, but OpenAI charges for use.</li>
+    </ol>
+    <p class="hint">Google may use what you send on its free plan to improve its products.</p>
+  </Connect>
+);
 function AccessData() {
   const { data, documents, user, exit, saving, open, mutate } = useApp();
   const [code, set] = useState(""),

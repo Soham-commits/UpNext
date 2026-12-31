@@ -3,6 +3,8 @@ import { filterJob, nearMatch, sameJob, makeTrack, moveTrack } from "../src/app/
 import { portalTarget } from "../src/app/portal.js";
 import { queryOf, details, Problem } from "./sources.js";
 import { hash } from "./store.js";
+import { aiFor } from "./ai.js";
+import { writeAnswers } from "./writer.js";
 
 const changed = () =>
   new Problem("Your profile or preferences changed. Review this job before applying.", 409);
@@ -16,7 +18,8 @@ const validFor = (job, filter) =>
 // Saving one more answer for next time doesn't withdraw it.
 const signature = ({ prefs, profile, automation }) => {
   const { answers, ...contact } = profile;
-  return hash(JSON.stringify([prefs, contact, automation]));
+  const { writes, ...sharing } = automation || {};
+  return hash(JSON.stringify([prefs, contact, automation && sharing]));
 };
 const pause = (n) => new Promise((resolve) => setTimeout(resolve, 60 + n * 90 + Math.random() * 120));
 const waiting = "Waiting for its turn.";
@@ -194,9 +197,11 @@ async function launch(context, since = Date.now()) {
     );
 }
 
-async function processOne({ store, agent, hosted, readBoard, owner }, row) {
+async function processOne({ store, agent, hosted, readBoard, askModel, owner }, row) {
   const { job: jobId, task, session } = row;
-  const { query, policy, compact, consent, answers, reviewed } = JSON.parse(row.request);
+  const { query, policy, compact, consent, answers, reviewed, written = [] } = JSON.parse(row.request);
+  let given = answers,
+    mine = written;
   async function withAccount(work) {
     if (!hosted) return work(store, agent);
     const db = await hosted.vault.open(hosted.id);
@@ -229,6 +234,7 @@ async function processOne({ store, agent, hosted, readBoard, owner }, row) {
       throw changed();
   }
   const authorize = () => withAccount((db) => check(db));
+  let request;
   async function finish(message, token = "", status = "needs", questions) {
     // Retry only the private bookkeeping update. Never replay a portal action.
     for (let i = 0; i < 6; i++) {
@@ -246,7 +252,7 @@ async function processOne({ store, agent, hosted, readBoard, owner }, row) {
             if (status === "needs") message = changed().message;
           }
           if (token && db.paused(owner, jobId, Date.now() - 8 * 60_000) >= keptOpen) token = "";
-          db.setTask(owner, { job: jobId, task, session, status, token, message, questions });
+          db.setTask(owner, { job: jobId, task, session, status, token, message, questions, request });
           return !!token;
         });
       } catch (error) {
@@ -259,6 +265,8 @@ async function processOne({ store, agent, hosted, readBoard, owner }, row) {
     keep = false;
   try {
     const { data } = store.get(owner) || {};
+    // Read before anything waits: a hosted request closes this copy early.
+    const ai = data && aiFor(store, owner);
     const job = data?.tracks.find((t) => t.job.id === jobId)?.job;
     if (!job) throw changed();
     const prefs = queryOf(data.prefs);
@@ -274,22 +282,49 @@ async function processOne({ store, agent, hosted, readBoard, owner }, row) {
       Date.parse(current.expires) <= Date.now()
     )
       throw new Problem("The employer changed this opening. Check the latest details.", 409);
-    const prepared = await withAccount(async (db, forms) => {
-      check(db);
-      const options = { jobId, compact, policy, verified: current, answers, reviewed };
-      if (token)
-        try {
-          return await forms.resume(owner, session, { ...options, token }, authorize);
-        } catch (e) {
-          // Nothing was sent. A closed browser opens again with the answers.
-          if (![410, 503].includes(e.status)) throw e;
-          await forms.handle(owner, session, "stop", { token }).catch(() => {});
-          token = "";
-          await authorize();
-        }
-      return forms.prepare(owner, session, options, authorize);
-    });
+    const fill = (seen) =>
+      withAccount(async (db, forms) => {
+        check(db);
+        const options = { jobId, compact, policy, verified: current, answers: given, reviewed: seen };
+        if (token)
+          try {
+            return await forms.resume(owner, session, { ...options, token }, authorize);
+          } catch (e) {
+            // Nothing was sent. A closed browser opens again with the answers.
+            if (![410, 503].includes(e.status)) throw e;
+            await forms.handle(owner, session, "stop", { token }).catch(() => {});
+            token = "";
+            await authorize();
+          }
+        return forms.prepare(owner, session, options, authorize);
+      });
+    let prepared = await fill(reviewed);
     token = prepared.token;
+    // Write what can honestly be written, then carry on with the same page. An
+    // answer can reveal one more question, so look twice.
+    for (let round = 0; round < 2 && prepared.questions?.length; round++) {
+      const words = await writeAnswers({
+        questions: prepared.questions.filter((q) => !given.some((a) => a.key === q.key)),
+        job: current,
+        profile: data.profile,
+        ai,
+        options: { request: askModel },
+      });
+      if (!words.length) break;
+      if (policy.writes !== true || Date.now() - row.updated > 100_000) {
+        // Not agreed yet, or no time left: offer the words as a draft to check.
+        const drafts = new Map(words.map((w) => [w.key, w.answer]));
+        prepared.questions = prepared.questions.map((q) =>
+          drafts.has(q.key) ? { ...q, draft: drafts.get(q.key) } : q,
+        );
+        break;
+      }
+      given = [...given, ...words.map(({ key, answer }) => ({ key, answer }))];
+      mine = [...mine, ...words.map(({ question, answer }) => ({ question, answer }))];
+      request = { ...JSON.parse(row.request), answers: given, written: mine };
+      prepared = await fill(false);
+      token = prepared.token;
+    }
     if (policy.mode !== "submit" || !prepared.review) {
       await authorize();
       keep = await finish(

@@ -16,6 +16,7 @@ import {
   validMonth,
   webLink,
   trim,
+  contactEmail,
 } from "../src/app/domain.js";
 
 export class Problem extends Error {
@@ -952,7 +953,15 @@ export async function collectJobs(
   }
 }
 const pageSize = 60;
-const preview = (job) => ({ ...job, description: job.description?.slice(0, 1100) });
+const preview = (job) => {
+  // An address for applicants usually comes last, past the part that is kept.
+  const contact = contactEmail(job);
+  return {
+    ...job,
+    description: job.description?.slice(0, 1100),
+    ...(contact ? { contact } : {}),
+  };
+};
 export async function findJobs(query, read = jsonAt, options) {
   const { jobs, nearby, ...summary } = await collectJobs(query, read, {
     ...options,

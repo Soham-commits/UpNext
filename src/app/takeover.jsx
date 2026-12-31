@@ -89,7 +89,8 @@ function Question({ q, value, change, keep, reuse, documents }) {
       {q.type === "combobox" && !options && (
         <small class="hint">Type it the way it appears in the employer’s list.</small>
       )}
-      {q.reusable && (
+      {q.draft && <small class="hint">UpNext wrote this from your profile. Change anything.</small>}
+      {q.reusable && !q.draft && (
         <CheckField checked={keep} onChange={reuse}>
           Use this next time too
         </CheckField>
@@ -105,7 +106,10 @@ export function Takeover({ jobId, live: startLive }) {
   const task = user.tasks?.find((t) => t.job === jobId);
   const track = data.tracks.find((t) => t.job.id === jobId);
   const job = track?.job;
-  const [answers, answer] = useState({});
+  const [answers, answer] = useState(() =>
+    Object.fromEntries((task?.questions || []).filter((q) => q.draft).map((q) => [q.key, q.draft])),
+  );
+  const [always, agree] = useState(false);
   const [keep, reuse] = useState({});
   const [live, show] = useState(!!startLive);
   const waiting = task && ["needs", "stopped"].includes(task.status);
@@ -119,7 +123,9 @@ export function Takeover({ jobId, live: startLive }) {
   const askable = questions.filter((q) => q.type !== "site");
   const complete = askable.length > 0 && !site && askable.every((q) => answers[q.key] !== undefined);
   const others = stuckTasks(app).filter((s) => s.job.id !== jobId).length;
-  const kept = (q) => q.reusable && (keep[q.key] ?? q.type !== "textarea");
+  const drafted = askable.some((q) => q.draft);
+  // Words written for one employer shouldn't be reused for the next.
+  const kept = (q) => q.reusable && (keep[q.key] ?? (q.type !== "textarea" && !q.draft));
   const later = async () => {
     close();
     const id = seenAs(task);
@@ -128,10 +134,11 @@ export function Takeover({ jobId, live: startLive }) {
   };
   const give = async () => {
     const reusable = askable.filter((q) => kept(q) && typeof answers[q.key] === "string");
-    if (reusable.length) {
+    if (reusable.length || always) {
       const words = new Set(reusable.map((q) => q.question));
       const ok = await save((d) => ({
         ...d,
+        ...(always && d.automation ? { automation: { ...d.automation, writes: true } } : {}),
         profile: {
           ...d.profile,
           answers: [
@@ -202,6 +209,11 @@ export function Takeover({ jobId, live: startLive }) {
               reuse={(on) => reuse((prev) => ({ ...prev, [q.key]: on }))}
             />
           ))}
+          {drafted && !data.automation?.writes && (
+            <CheckField checked={always} onChange={agree}>
+              Send answers like these without asking me next time
+            </CheckField>
+          )}
           {questions.some((q) => q.type === "file") && !documents.length && (
             <p class="hint">
               <a href="#profile/documents" onClick={close}>
