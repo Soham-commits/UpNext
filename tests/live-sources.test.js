@@ -293,10 +293,64 @@ test("a board that stops answering keeps its last results, with the time they we
   const first = await findJobs(query, read, { catalog });
   assert.equal(first.total, 1);
   up = false;
-  const [a, b] = await Promise.all([1, 2].map(() => findJobs({ ...query, refresh: true }, read, { catalog })));
+  const [a, b] = await Promise.all(
+    [1, 2].map(() => findJobs({ ...query, refresh: true }, read, { catalog })),
+  );
   for (const later of [a, b]) {
     assert.equal(later.total, 1);
     assert.equal(later.checkedAt, first.checkedAt);
   }
   await assert.rejects(() => findJobs({ sources: ["lever:cred"] }, read, { catalog }));
+});
+
+test("a few slow boards don't hold up a search, and finish for the next one", async (t) => {
+  const directory = new DatabaseSync(":memory:");
+  const catalog = openCatalog(directory);
+  t.after(() => directory.close());
+  const slugs = [
+    "paytm",
+    "cred",
+    "meesho",
+    "zeta",
+    "fampay",
+    "nium",
+    "dozee",
+    "tala",
+    "reply",
+    "gohighlevel",
+  ];
+  let release;
+  const slow = new Promise((resolve) => (release = resolve));
+  const read = async (url) => {
+    const slug = slugs.find((s) => url.includes(`/${s}?`));
+    if (slug === "nium") await slow;
+    const id = `5b7a2f7e-8b2d-4c55-9d53-1d5d3a1f0c${10 + slugs.indexOf(slug)}`;
+    return [
+      {
+        id,
+        text: "Store manager",
+        categories: { location: "Pune, India", commitment: "Full-time" },
+        hostedUrl: `https://jobs.lever.co/${slug}/${id}`,
+        descriptionPlain: "Run the store.",
+      },
+    ];
+  };
+  const waiting = [];
+  const steps = [];
+  const options = {
+    catalog,
+    patience: 40,
+    background: (work) => waiting.push(work),
+    report: (step) => steps.push(step.completed),
+  };
+  const query = { sources: slugs.map((s) => "lever:" + s) };
+  const first = await findJobs(query, read, options);
+  assert.deepEqual([first.total, first.late, first.failed], [9, ["lever:nium"], []]);
+  const reported = steps.length;
+  release();
+  await Promise.all(waiting);
+  assert.equal(steps.length, reported, "progress stops once the answer is sent");
+  const second = await findJobs(query, read, options);
+  assert.deepEqual([second.total, second.late], [10, []]);
+  assert.equal(waiting.length, 1);
 });

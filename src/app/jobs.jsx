@@ -458,11 +458,16 @@ export function Jobs() {
   }
   const names = (sources) => sources.map((key) => boards[key] || key).join(", ");
   const unavailable = (feed?.failed?.length || 0) + (feed?.partial?.length || 0);
-  const problems = hasResults && unavailable > 0 && (
+  const late = feed?.late?.length || 0;
+  const problems = hasResults && unavailable + late > 0 && (
     <details class="source-issues">
       <summary>
-        {plural(unavailable, "source")} returned incomplete results <ChevronDown />
+        {late
+          ? plural(late, "source") + " still loading. Search again for the rest."
+          : plural(unavailable, "source") + " returned incomplete results"}{" "}
+        <ChevronDown />
       </summary>
+      {late > 0 && <p class="hint">Still waiting for {names(feed.late)}.</p>}
       {!!feed.failed?.length && <p class="hint">No response from {names(feed.failed)}.</p>}
       {!!feed.partial?.length && (
         <p class="hint">Some postings or details were unavailable from {names(feed.partial)}.</p>

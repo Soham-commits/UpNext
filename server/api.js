@@ -148,7 +148,13 @@ export function createApi({
                   res.write(JSON.stringify({ progress }) + "\n");
                 }
               : undefined;
-            const result = await findJobs(body, readBoard, { prefs, catalog, report });
+            const result = await findJobs(body, readBoard, {
+              prefs,
+              catalog,
+              report,
+              patience: 15_000,
+              background: hosted?.background,
+            });
             if (selector && store.user(key) !== id) throw new Problem("Your session ended.", 401);
             const final = {
               ...result,

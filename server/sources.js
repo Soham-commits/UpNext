@@ -723,10 +723,13 @@ const large = new Set([
 // Keep requests bounded even for a profile with many boards selected. Each
 // provider has its own lane, so one slow service never holds up the others and
 // none of them sees more than a few requests at once.
-async function settleLimited(items, limit, work, report, laneOf = () => "") {
+async function settleLimited(items, limit, work, report, laneOf = () => "", patience, background) {
   const all = [];
   let completed = 0,
-    failed = 0;
+    failed = 0,
+    answered = false,
+    overdue = false,
+    enough;
   const lanes = new Map();
   // Start the largest boards first so the last one to finish isn't a long one.
   const order = items.map((item, i) => [item, i]).sort(([a], [b]) => large.has(b) - large.has(a));
@@ -746,15 +749,38 @@ async function settleLimited(items, limit, work, report, laneOf = () => "") {
         all[i] = { failed: true };
       }
       completed++;
-      report?.({ completed, failed, total: items.length });
+      if (!answered) report?.({ completed, failed, total: items.length });
+      settleForMost();
     }
   }
-  await Promise.all(
+  // A few slow boards don't keep everyone else's openings waiting. They finish
+  // in the background, so the next search has them.
+  function settleForMost() {
+    if (overdue && completed >= items.length * 0.85) enough?.();
+  }
+  const everything = Promise.all(
     [...lanes.values()].flatMap((lane) =>
       Array.from({ length: Math.min(limit, lane.length) }, () => run(lane)),
     ),
   );
-  return all;
+  if (!patience) await everything;
+  else {
+    let timer;
+    await Promise.race([
+      everything,
+      new Promise((resolve) => {
+        enough = resolve;
+        timer = setTimeout(() => {
+          overdue = true;
+          settleForMost();
+        }, patience);
+      }),
+    ]);
+    clearTimeout(timer);
+  }
+  answered = true;
+  if (completed < items.length) background?.(everything);
+  return Array.from(items, (_, i) => all[i] || { late: true });
 }
 
 // Cache a posting only across requests for the same public index revision.
@@ -800,7 +826,7 @@ function withoutReposts(jobs) {
 export async function collectJobs(
   query,
   read = jsonAt,
-  { prefs, catalog, report, nearby: suggest = false } = {},
+  { prefs, catalog, report, patience, background, nearby: suggest = false } = {},
 ) {
   if (!query || typeof query !== "object" || Array.isArray(query))
     throw new Problem("Check your search filters.");
@@ -859,8 +885,11 @@ export async function collectJobs(
     },
     report,
     (key) => config(key).vendor,
+    patience,
+    background,
   );
   const failed = sources.filter((_, i) => results[i].failed);
+  const late = sources.filter((_, i) => results[i].late);
   const partial = sources.filter((_, i) => results[i].value?.partial || results[i].value?.jobs?.partial);
   const skipped = sources.filter((_, i) => results[i].value?.skipped);
   if (failed.length && failed.length + skipped.length === results.length)
@@ -881,6 +910,7 @@ export async function collectJobs(
   const jobs = withoutReposts(uniqueJobs(matches)).sort(ordering);
   return {
     failed,
+    late,
     partial,
     skipped,
     boardCount: sources.length,
