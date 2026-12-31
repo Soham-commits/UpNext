@@ -31,4 +31,4 @@ npm ci
 npm run local
 ```
 
-Run `git pull` and `npm ci` to update. Your profile stays in `.upnext` in your home directory. [Storage, recovery and troubleshooting](docs/hosting.md)
+Run `git pull` and `npm ci` to update. Your profile stays in the `.upnext` folder inside the clone, so keep that folder. [Storage, recovery and troubleshooting](docs/hosting.md)
