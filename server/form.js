@@ -193,8 +193,9 @@ export function inspectForm() {
     )
       continue;
     const file = type === "file";
-    if (!file && !visible(el)) continue;
     const list = el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") === "list";
+    // A styled menu turns its search box transparent once an option is chosen.
+    if (!file && !visible(el) && !(list && visible(el.closest('[class*="control"]')))) continue;
     const by = (el.getAttribute("aria-labelledby") || "")
       .split(" ")
       .map((id) => document.getElementById(id)?.innerText)
@@ -208,7 +209,7 @@ export function inspectForm() {
       .split("\n")
       .map((s) => s.trim())
       .find((s) => /[\p{L}\p{N}]/u.test(s));
-    if (file) label = label?.replace(/\s*(?:choose|upload|attach|browse)(?: a)?(?: file)?$/i, "");
+    if (file) label = label?.replace(/(\S)\s+(?:choose|upload|attach|browse)(?: a)?(?: file)?$/i, "$1");
     if (file && /^(resume|cv)(?:-upload-input)?$/i.test(fileKey)) label = "Résumé";
     if (file && !visible(el) && !visible(el.labels?.[0]) && !visible(el.parentElement)) continue;
     if (

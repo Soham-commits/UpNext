@@ -36,6 +36,7 @@ const page = (extra = "") => `<!doctype html><meta charset="utf-8"><form>
 <label>Full name *<input name="name" required></label>
 <label>Email *<input type="email" name="email" required></label>
 <label>Resume/CV *<input type="file" name="resume" required></label>
+<label>Attach<input type="file" name="cover"></label>
 ${menu("country", "Country", ["British Indian Ocean Territory +246", "India +91", "Indonesia +62"])}
 ${menu("location", "Location (City)", ["Pune, Maharashtra, India", "Pune, Oregon, United States"])}
 ${menu("gender", "Gender", ["Female", "Male"], false)}
@@ -55,7 +56,7 @@ for (const input of document.querySelectorAll("[role=combobox]")) {
   for (const o of list.children) o.addEventListener("click", () => {
     const code = /\\+\\d+$/.exec(o.innerText)?.[0];
     if (code) document.querySelector("form").insertAdjacentHTML("afterbegin", '<input aria-label="Added above">');
-    box.innerHTML = '<div class="select__single-value">' + (code || o.innerText) + "</div>"; input.value = ""; list.hidden = true;
+    box.innerHTML = '<div class="select__single-value">' + (code || o.innerText) + "</div>"; input.value = ""; input.style.opacity = 0; list.hidden = true;
   });
 }
 document.querySelector("form").addEventListener("submit", (e) => {
