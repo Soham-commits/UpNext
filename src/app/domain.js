@@ -277,7 +277,7 @@ export const commonQuestions = [
     id: "country",
     question: "Country you live in",
     placeholder: "India",
-    test: /^(?:country|location country|country of residence|(?:current )?country(?: of residence)?|(?:which|what) country (?:are you|do you) (?:currently )?(?:live|reside|living|residing|located|based)(?: in)?)$/,
+    test: /^(?:country|location country|country of residence|(?:what is your )?(?:current )?country(?: of residence)?|(?:which|what) country (?:are you|do you) (?:currently )?(?:live|reside|living|residing|located|based)(?: in)?)$/,
   },
   {
     id: "company",
@@ -295,7 +295,7 @@ export const commonQuestions = [
     id: "notice",
     question: "Notice period",
     placeholder: "Immediate, 30 days…",
-    test: /^(?:what is your |your )?(?:current |official )?notice period(?: in days)?$/,
+    test: /^(?:what is your |your )?(?:current (?:company )?|official )?notice period(?: with your current (?:employer|company))?(?: (?:in|number of) days| days)?$/,
   },
   {
     id: "years",
@@ -307,19 +307,26 @@ export const commonQuestions = [
     id: "ctc",
     question: "Current CTC",
     placeholder: "6 LPA",
-    test: /^(?:what is your |your )?(?:current|present) (?:annual )?(?:ctc|salary|compensation)(?: in inr| in lpa| lpa| inr)?$/,
+    test: /^(?:what is your |your )?(?:current|present) (?:annual )?(?:ctc|salary|compensation)(?: current cost to company)?(?: in inr| in lpa| lpa| inr)?$/,
   },
   {
     id: "expected",
     question: "Expected CTC",
     placeholder: "8 LPA",
-    test: /^(?:what (?:is|are) your |your )?(?:(?:expected|desired) (?:annual )?(?:ctc|salary|compensation)|(?:salary|compensation|ctc) expectations?)(?: in inr| in lpa| lpa| inr)?$/,
+    test: /^(?:what (?:is|are) your |your )?(?:(?:expected|desired) (?:annual )?(?:ctc|salary|compensation)|(?:salary|compensation|ctc) expectations?)(?: expected cost to company)?(?: in inr| in lpa| lpa| inr)?$/,
   },
   {
     id: "source",
     question: "How did you hear about this job?",
     placeholder: "Company website",
     test: /^how did you (?:first )?(?:hear|learn|find out) about (?:us|(?:this|the) (?:job|role|position|opportunity|opening)|[a-z0-9]+)$/,
+  },
+  {
+    id: "former",
+    question: "Have you worked for an employer you’re applying to?",
+    options: [["No", "No, unless my profile names them"]],
+    employer: true,
+    test: /^(?:have you (?:ever |previously )*(?:worked|been employed) (?:at|for|by)|are you a (?:current|former|previous)(?: or (?:current|former|previous))? employee of) (?:.+)$/,
   },
   {
     id: "authorized",
@@ -339,7 +346,7 @@ export const commonQuestions = [
 const abroad =
   /\b(?:united states|u s|us|usa|america|canada|uk|united kingdom|eu|europe|european union|germany|france|netherlands|ireland|poland|spain|singapore|australia|new zealand|japan|china|uae|united arab emirates|dubai|israel|mexico|brazil|philippines|malaysia|india)\b/g;
 export function commonAnswer(label, profile) {
-  const text = normalized(label);
+  const text = normalized(label.replace(/[’']s\b/g, " is"));
   const found = commonQuestions.filter((q) => q.test.test(text));
   if (found.length !== 1) return "";
   const [q] = found;
@@ -349,6 +356,13 @@ export function commonAnswer(label, profile) {
     const country = normalized(saved("country"));
     if (!country || !profile.local) return "";
     if ((text.match(abroad) || []).some((name) => name !== country)) return "";
+  }
+  if (q.employer) {
+    // Only about this employer, and only when the profile doesn't mention them.
+    const employer = normalized(profile.employer);
+    const past = normalized([profile.experience, profile.summary, saved("company")].join(" "));
+    if (employer.length < 3 || !(" " + text + " ").includes(" " + employer + " ")) return "";
+    if (past.includes(employer)) return "";
   }
   return saved(q.id);
 }

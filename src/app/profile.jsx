@@ -401,7 +401,7 @@ function Answers() {
                 maxLength={200}
                 value={shown(q.id)}
                 onValue={(value) => edit({ ...common, [q.id]: value })}
-                options={q.options && [["", "Ask me each time"], ...q.options.map((o) => [o, o])]}
+                options={q.options && [["", "Ask me each time"], ...q.options.map((o) => (Array.isArray(o) ? o : [o, o]))]}
               />
             ))}
           </div>

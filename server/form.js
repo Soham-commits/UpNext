@@ -4,6 +4,7 @@ import { commonAnswer, normalized, trim } from "../src/app/domain.js";
 const contacts = new Map([
   ["name", "name"],
   ["full name", "name"],
+  ["first and last name", "name"],
   ["your name", "name"],
   ["first name", "first"],
   ["preferred first name", "first"],
@@ -74,13 +75,17 @@ export const reusable = (field) => {
 };
 
 export function suggestion(field, profile) {
-  const label = normalized(field.question || field.label);
+  const asked = (field.question || field.label).replace(
+    /\((?:strongly )?(?:preferred|required|optional)\)/gi,
+    "",
+  );
+  const label = normalized(asked);
   if (!label || reserved.test(label)) return;
   if (field.type === "checkbox")
     return profile.terms && field.required && terms.test(normalized(field.label))
       ? { source: "Accepted terms", value: true, text: "Accept" }
       : undefined;
-  const common = commonAnswer(label, profile);
+  const common = commonAnswer(asked, profile);
   if (picks.includes(field.type) || (common && ["text", "textarea"].includes(field.type))) {
     const city = field.type === "combobox" && contacts.get(label) === "city" && trim(profile.city);
     const country = commonAnswer("Country", profile);
@@ -203,7 +208,8 @@ export function inspectForm() {
       .join(" ");
     const choosing = type === "checkbox" || type === "radio";
     const named = el.getAttribute("aria-label") || by || el.labels?.[0]?.innerText || "";
-    const raw = named.trim() || choosing || file ? named : beside(el);
+    const block = el.closest(".application-question")?.innerText || "";
+    const raw = named.trim() || choosing ? named : block || (file ? "" : beside(el));
     const fileKey = (el.id || el.name || "").replace(/^_systemfield_/, "");
     let label = raw
       .split("\n")
@@ -234,10 +240,18 @@ export function inspectForm() {
       label = [question, raw].filter(Boolean).join(" · ");
     }
     label = (label || "").replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim().replace(/:$/, "");
-    if (!label || label.length > 300) {
-      unsupported++;
+    const required =
+      el.required ||
+      el.getAttribute("aria-required") === "true" ||
+      /required/i.test(el.labels?.[0]?.className || "") ||
+      /[✱*]/.test(raw + question);
+    if (!label) {
+      // Portals add optional helpers, like "Autofill from résumé", with no
+      // question of their own. They can stay untouched.
+      if (required || (choosing ? el.checked : el.value)) unsupported++;
       continue;
     }
+    label = label.slice(0, 300);
     const hasChoice = type === "checkbox" || type === "radio";
     // Styled menus keep the chosen option beside an empty search box.
     const chosen = list
@@ -248,8 +262,6 @@ export function inspectForm() {
       : file
         ? el.files?.[0]?.name || ""
         : (chosen?.innerText.replace(/\s+/g, " ").trim() ?? el.value) || "";
-    const required =
-      el.required || el.getAttribute("aria-required") === "true" || /[✱*]/.test(raw + question);
     // A stable name for the control, even when others appear above it.
     const identity = [el.id, el.name, el.autocomplete, hasChoice ? el.value : null, label, type];
     const key = JSON.stringify(identity);

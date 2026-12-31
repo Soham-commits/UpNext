@@ -32,6 +32,7 @@ const menu = (id, label, options, required = true) => `
 <input id="${id}" role="combobox" aria-autocomplete="list" aria-labelledby="${id}-label" aria-required="${required}"></div>
 <div class="menu" data-for="${id}" hidden>${options.map((o) => `<div role="option">${o}</div>`).join("")}</div></div>`;
 const page = (extra = "") => `<!doctype html><meta charset="utf-8"><form>
+<div><span>Autofill from resume</span><input type="file"></div>
 <div hidden><div role="option">Afghanistan+93</div></div>
 <label>Full name *<input name="name" required></label>
 <label>Email *<input type="email" name="email" required></label>
@@ -165,7 +166,15 @@ test("work permission is only answered for the person's own country, and consent
   assert.equal(ask("Will you now or in the future require visa sponsorship?"), "No");
   assert.equal(ask("Expected CTC"), "8 LPA");
   assert.equal(ask("Current and expected CTC"), undefined);
+  assert.equal(ask("What's your expected CTC?"), "8 LPA");
+  assert.equal(ask("What is your expected CTC (Expected Cost to Company)?"), "8 LPA");
   assert.equal(ask("Which countries have you visited?"), undefined);
+  const before = (question, profile) =>
+    ask(question, { employer: "MongoDB", answers: [{ id: "common-former", answer: "No" }], ...profile });
+  assert.equal(before("Have you ever worked at MongoDB before?"), "No");
+  assert.equal(before("Have you ever worked at MongoDB before?", { experience: "MongoDB, 2024" }), undefined);
+  assert.equal(before("Are you a current or former employee of KPMG?"), undefined);
+  assert.equal(before("Have you worked with MongoDB before?"), undefined);
   const box = (label, terms = true, required = true) =>
     suggestion({ type: "checkbox", label, required }, { ...person, terms })?.value;
   assert.equal(box("I agree to the processing of my personal data"), true);

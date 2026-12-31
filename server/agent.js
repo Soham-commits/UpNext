@@ -46,8 +46,13 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
   function applicant(run) {
     const { profile, tracks } = store.get(run.owner).data;
     const country = profile.answers?.find((a) => a?.id === "common-country")?.answer;
-    const place = tracks.find((t) => t.job.id === run.jobId)?.job.location;
-    return { ...profile, terms: !!run.terms, local: !!country && matchesLocation(place, country) };
+    const job = tracks.find((t) => t.job.id === run.jobId)?.job;
+    return {
+      ...profile,
+      terms: !!run.terms,
+      employer: job?.company,
+      local: !!country && matchesLocation(job?.location, country),
+    };
   }
   function assertActive(run) {
     if (!active(run)) throw expired();
