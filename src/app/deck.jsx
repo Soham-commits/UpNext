@@ -309,15 +309,13 @@ function useDetails(job) {
 }
 
 export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
-  const { openJob, save, saving, track, toast, guest, data, q, mutate, feed } = useApp();
+  const { openJob, save, saving, track, toast, guest, data, q, mutate } = useApp();
   const [flight, hold] = useState(null);
   const busy = useRef(false),
     mounted = useRef(true);
   const visible = flight || jobs.slice(0, 3);
   const job = visible[0];
-  // Automatic applications are only for exact matches. A close match opens a draft.
-  const background =
-    !guest && ["fill", "submit"].includes(data.automation?.mode) && !feed?.near?.[job?.id];
+  const background = !guest && ["fill", "submit"].includes(data.automation?.mode);
   const preview = useDetails(job);
   const full = preview.job || job;
   const needsPortal = background && !portalTarget(full);

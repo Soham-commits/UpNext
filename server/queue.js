@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { filterJob, sameJob, makeTrack, moveTrack } from "../src/app/domain.js";
+import { filterJob, nearMatch, sameJob, makeTrack, moveTrack } from "../src/app/domain.js";
 import { portalTarget } from "../src/app/portal.js";
 import { queryOf, details, Problem } from "./sources.js";
 import { hash } from "./store.js";
@@ -8,7 +8,10 @@ const changed = () =>
   new Problem("Your profile or preferences changed. Review this job before applying.", 409);
 const handoff = "This employer uses its own portal. Open the posting to finish.";
 const attempted = "Submission attempted. Check the employer’s confirmation before marking this applied.";
-const validFor = (job, filter) => filter.sources.includes(job.board) && filterJob(job, filter);
+// A close match is shown with its reason, and only the card someone swipes is
+// sent. Routines never reach this queue.
+const validFor = (job, filter) =>
+  filter.sources.includes(job.board) && (filterJob(job, filter) || !!nearMatch(job, filter));
 const signature = ({ prefs, profile, automation }) => hash(JSON.stringify([prefs, profile, automation]));
 
 // A right swipe authorizes work on exactly one signed posting. A background

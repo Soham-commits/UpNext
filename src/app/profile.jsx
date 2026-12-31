@@ -33,7 +33,16 @@ import {
   useDownload,
   useApp,
 } from "./parts.jsx";
-import { trim, uid, initials, searchLabel, boards, boardPattern, maxBoards } from "./domain.js";
+import {
+  commonQuestions,
+  trim,
+  uid,
+  initials,
+  searchLabel,
+  boards,
+  boardPattern,
+  maxBoards,
+} from "./domain.js";
 import { ChangePassphrase } from "./access.jsx";
 import { FormHelper } from "./opportunity.jsx";
 import { api, cleanProfile, profileError, download, documentBlob, githubData, fillGaps } from "./client.js";
@@ -339,7 +348,27 @@ function Answers() {
   const [item, set] = useState(null),
     [remove, ask] = useState(null);
   const newAnswer = () => set({ id: uid(), question: "", answer: "" });
-  const list = data.profile.answers;
+  const list = data.profile.answers.filter((a) => !a.id?.startsWith("common-"));
+  const saved = Object.fromEntries(data.profile.answers.map((a) => [a.id, a.answer]));
+  const [common, edit] = useState(null);
+  const shown = (id) => common?.[id] ?? saved["common-" + id] ?? "";
+  async function saveCommon(e) {
+    e.preventDefault();
+    const items = commonQuestions
+      .map(({ id, question }) => ({ id: "common-" + id, question, answer: trim(shown(id)) }))
+      .filter((a) => a.answer);
+    const ok = await save(
+      (d) => ({
+        ...d,
+        profile: {
+          ...d.profile,
+          answers: [...items, ...d.profile.answers.filter((a) => !a.id?.startsWith("common-"))],
+        },
+      }),
+      "Answers saved",
+    );
+    if (ok) edit(null);
+  }
   async function submit(e) {
     e.preventDefault();
     if (!trim(item.question) || !trim(item.answer)) return;
@@ -356,6 +385,31 @@ function Answers() {
   }
   return (
     <>
+      <section class="panel stack">
+        <h2>Common questions</h2>
+        <p class="hint">
+          Most employers ask these. Answer them once and UpNext can fill them in. Leave out anything you’d
+          rather answer yourself.
+        </p>
+        <form class="stack" onSubmit={saveCommon}>
+          <div class="pair">
+            {commonQuestions.map((q) => (
+              <Field
+                key={q.id}
+                label={q.question}
+                placeholder={q.placeholder}
+                maxLength={200}
+                value={shown(q.id)}
+                onValue={(value) => edit({ ...common, [q.id]: value })}
+                options={q.options && [["", "Ask me each time"], ...q.options.map((o) => [o, o])]}
+              />
+            ))}
+          </div>
+          <Button type="submit" busy={saving} disabled={!common}>
+            Save answers
+          </Button>
+        </form>
+      </section>
       <section class="panel stack">
         <div class="split">
           <h2>Saved answers</h2>

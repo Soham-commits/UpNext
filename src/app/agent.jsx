@@ -21,7 +21,7 @@ import {
 } from "lucide-preact";
 import { Button, IconButton, Modal, Field, ErrorText, CheckField, useApp } from "./parts.jsx";
 import { api } from "./client.js";
-import { plural } from "./domain.js";
+import { plural, uid } from "./domain.js";
 import "./agent.css";
 
 const pending = (view) => ["starting", "checking", "opening"].includes(view?.phase);
@@ -178,12 +178,14 @@ function PortalView({ view, action, locked, large = false, expand }) {
   );
 }
 
-function AnswerEditor({ field, documents, draft, working, save, close, error }) {
+function AnswerEditor({ field, documents, draft, working, save, close, error, remember }) {
   const file = field.type === "file";
   const [value, change] = useState(
     file ? draft?.doc || documents[0]?.id || "" : field.current || field.suggested?.value || "",
   );
   const choice = field.type === "radio" || field.type === "checkbox";
+  // Answers written for one employer are rarely right for the next.
+  const [keep, reuse] = useState(!!field.reusable && field.type !== "textarea");
   const letter = field.type === "textarea" && /cover letter|additional information/i.test(field.label);
   return (
     <Modal title={file ? "Attach résumé" : "Your answer"} close={close} locked={working}>
@@ -197,7 +199,13 @@ function AnswerEditor({ field, documents, draft, working, save, close, error }) 
             confirm: true,
             ...(file ? { document: value } : { value: choice ? !!value : value }),
           });
-          if (ok) close();
+          if (!ok) return;
+          if (keep && field.reusable && value)
+            await remember(
+              field.reusable,
+              choice ? field.option : field.options?.find((o) => o.value === value)?.label || value,
+            );
+          close();
         }}
       >
         {file ? (
@@ -231,6 +239,11 @@ function AnswerEditor({ field, documents, draft, working, save, close, error }) 
           <button type="button" class="text-link" onClick={() => change(draft.body)}>
             Use saved cover letter
           </button>
+        )}
+        {field.reusable && (
+          <CheckField checked={keep} onChange={reuse}>
+            Use this answer when another employer asks the same question
+          </CheckField>
         )}
         <p class="hint">The employer’s portal may save this {file ? "document" : "answer"} immediately.</p>
         <ErrorText>{error}</ErrorText>
@@ -268,8 +281,9 @@ function FormRows({ fields, manual, locked, active, skipped, toggle, edit, focus
           : f.options?.find((o) => o.value === f.current)?.label || f.current;
         const label = f.label + (f.required ? " *" : "");
         const subtitle =
+          (ready && f.suggested.text) ||
           current ||
-          (ready && f.suggested.value) ||
+          (ready && (f.suggested.text || f.suggested.value)) ||
           (file ? (haveFiles ? "Choose a résumé" : "Add a résumé below") : "Your answer");
         const content = (
           <span class="portal-answer">
@@ -320,7 +334,15 @@ function FormRows({ fields, manual, locked, active, skipped, toggle, edit, focus
 }
 
 export function LiveApplication({ job, item, autoOpen }) {
-  const { documents } = useApp();
+  const { documents, save } = useApp();
+  const remember = (question, answer) =>
+    save((d) => ({
+      ...d,
+      profile: {
+        ...d.profile,
+        answers: [{ id: uid(), question, answer }, ...d.profile.answers.filter((a) => a.question !== question)],
+      },
+    }));
   const { view, working, error, refresh, action, start, stop } = usePortal(job.id, autoOpen);
   const [dialog, modal] = useState("");
   const [skipped, omit] = useState([]);
@@ -583,7 +605,7 @@ export function LiveApplication({ job, item, autoOpen }) {
                     <small>
                       {f.label} · {f.suggested.source}
                     </small>
-                    <p class="prose">{f.suggested.value}</p>
+                    <p class="prose">{f.suggested.text || f.suggested.value}</p>
                   </div>
                 </div>
               ))}
@@ -617,6 +639,7 @@ export function LiveApplication({ job, item, autoOpen }) {
           draft={item?.draft}
           working={working}
           save={action}
+          remember={remember}
           close={close}
           error={error}
         />

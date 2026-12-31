@@ -288,3 +288,22 @@
 .source-issues summary::-webkit-details-marker {
   display: none;
 }
+.swipe-answers {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 15px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.swipe-answers strong,
+.swipe-answers small {
+  display: block;
+}
+.swipe-answers svg {
+  width: 17px;
+  flex-shrink: 0;
+}

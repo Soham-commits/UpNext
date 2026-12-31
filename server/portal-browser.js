@@ -1,5 +1,6 @@
 import { Problem } from "./sources.js";
 import { controls, inspectForm, identify } from "./form.js";
+import { normalized } from "../src/app/domain.js";
 
 // Public ATS forms and the assets those portals use. No access to another
 // browser profile, arbitrary URLs, local services, pop-ups or downloads.
@@ -10,6 +11,7 @@ const assets = new Set([
   "lever-client-logos.s3.amazonaws.com",
   "job-boards.cdn.greenhouse.io",
   "s4-recruiting.cdn.greenhouse.io",
+  "api-geocode-earth-proxy.greenhouse.io",
   "fonts.gstatic.com",
   "fonts.googleapis.com",
   "dcvxs6ggqztsa.cloudfront.net",
@@ -249,6 +251,8 @@ export async function openPortal(targetUrl, options = {}) {
             mimeType: file.type,
             buffer: Buffer.from(file.content),
           });
+        } else if (field.type === "combobox") {
+          value = await choose(handle, value);
         } else if (field.type === "select-one") {
           await handle.selectOption({ value });
         } else if (field.type === "checkbox" || field.type === "radio") {
@@ -263,6 +267,53 @@ export async function openPortal(targetUrl, options = {}) {
       const after = await inspect(identify(field));
       if (after.current !== (file?.name ?? value))
         throw new Problem("The portal didn’t retain that value. Check the form before retrying.", 409);
+      return after.current;
+    }
+    // Type into a searchable menu and take the one option that says the same
+    // thing. "Pune, India" can settle on "Pune, Maharashtra, India".
+    async function choose(handle, answer) {
+      const words = answer.split(",").map(normalized).filter(Boolean);
+      const menu = page.locator("[role=option]:visible");
+      let label;
+      await handle.click();
+      await handle.fill(answer.split(",")[0].trim());
+      for (let i = 0; i < 16 && !label; i++) {
+        await page.waitForTimeout(250);
+        const options = (await menu.allInnerTexts()).map((text) => ({
+          text,
+          // Dialling codes sit beside a country's name.
+          name: normalized(text.replace(/\s*\(?\+\d[\d\s-]*\)?\s*$/, "")),
+        }));
+        const exact = options.filter((o) => o.name === normalized(answer));
+        const near = options.filter(
+          (o) =>
+            words.length > 1 &&
+            o.name.startsWith(words[0] + " ") &&
+            words.every((word) => (" " + o.name + " ").includes(" " + word + " ")),
+        );
+        const found = exact[0] || near[0];
+        if (found) {
+          label = found.text;
+          await menu.nth(options.indexOf(found)).click();
+        }
+      }
+      if (!label) {
+        await handle.fill("").catch(() => {});
+        await page.keyboard.press("Escape").catch(() => {});
+        throw new Problem("Choose this answer from the employer’s menu.", 409);
+      }
+      await page.waitForTimeout(150);
+      const shown = await handle.evaluate((el) =>
+        (
+          el.closest('[class*="control"]')?.querySelector('[class*="single-value"]')?.innerText || el.value
+        )
+          .replace(/\s+/g, " ")
+          .trim(),
+      );
+      const chosen = normalized(shown);
+      if (!chosen || !(normalized(label).startsWith(chosen) || chosen.startsWith(normalized(label))))
+        throw new Problem("The portal didn’t retain that value. Check the form before retrying.", 409);
+      return shown;
     }
     const button = () => page.getByRole("button", { name: /^submit (?:my |your )?application$/i });
     async function review() {
@@ -309,10 +360,10 @@ export async function openPortal(targetUrl, options = {}) {
         try {
           await page
             .getByText(
-              /^(?:application (?:successfully )?(?:submitted|received)|thank you for (?:your application|applying)|we (?:have |’ve )?received your application)[.!\s]*$/i,
+              /^.{0,60}(?:application (?:has been |was |is )?(?:successfully )?(?:submitted|received)|(?:thank you|thanks) for (?:your application|applying)|we(?: have|[’']ve)? received your application)/i,
             )
             .first()
-            .waitFor({ state: "visible", timeout: 4500 });
+            .waitFor({ state: "visible", timeout: 12000 });
           attached();
           return !(await button().isVisible());
         } catch {

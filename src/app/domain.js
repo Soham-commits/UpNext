@@ -269,6 +269,83 @@ export const initialProfile = {
   education: "",
   answers: [],
 };
+// Questions most application forms ask. Each person answers them once, in their
+// own words. A pattern only ever reuses the answer to that same question.
+const yesNo = ["Yes", "No"];
+export const commonQuestions = [
+  {
+    id: "country",
+    question: "Country you live in",
+    placeholder: "India",
+    test: /^(?:country|location country|country of residence|(?:current )?country(?: of residence)?|(?:which|what) country (?:are you|do you) (?:currently )?(?:live|reside|living|residing|located|based)(?: in)?)$/,
+  },
+  {
+    id: "company",
+    question: "Current company",
+    placeholder: "Your employer or college",
+    test: /^(?:(?:current|present|most recent|current or most recent) (?:company|employer|organi[sz]ation)(?: name)?|company name)$/,
+  },
+  {
+    id: "title",
+    question: "Current job title",
+    placeholder: "Student, Sales manager…",
+    test: /^(?:current|present|most recent|current or most recent) (?:job )?(?:title|role|designation|position)$/,
+  },
+  {
+    id: "notice",
+    question: "Notice period",
+    placeholder: "Immediate, 30 days…",
+    test: /^(?:what is your |your )?(?:current |official )?notice period(?: in days)?$/,
+  },
+  {
+    id: "ctc",
+    question: "Current CTC",
+    placeholder: "6 LPA",
+    test: /^(?:what is your |your )?(?:current|present) (?:annual )?(?:ctc|salary|compensation)(?: in inr| in lpa| lpa| inr)?$/,
+  },
+  {
+    id: "expected",
+    question: "Expected CTC",
+    placeholder: "8 LPA",
+    test: /^(?:what (?:is|are) your |your )?(?:(?:expected|desired) (?:annual )?(?:ctc|salary|compensation)|(?:salary|compensation|ctc) expectations?)(?: in inr| in lpa| lpa| inr)?$/,
+  },
+  {
+    id: "source",
+    question: "How did you hear about this job?",
+    placeholder: "Company website",
+    test: /^how did you (?:first )?(?:hear|learn|find out) about (?:us|(?:this|the) (?:job|role|position|opportunity|opening)|[a-z0-9]+)$/,
+  },
+  {
+    id: "authorized",
+    question: "Can you legally work in the country you live in?",
+    options: yesNo,
+    local: true,
+    test: /^(?!.*\b(?:sponsor\w*|not|without|unable)\b).*\b(?:authori[sz]ed|eligible|right|permitted|able) to work\b/,
+  },
+  {
+    id: "sponsorship",
+    question: "Do you need visa sponsorship to work in the country you live in?",
+    options: yesNo,
+    local: true,
+    test: /^(?!.*\b(?:without|not require|authori[sz]ed|eligible)\b).*\b(?:require|need)\b.*\bsponsorship\b/,
+  },
+];
+const abroad =
+  /\b(?:united states|u s|us|usa|america|canada|uk|united kingdom|eu|europe|european union|germany|france|netherlands|ireland|poland|spain|singapore|australia|new zealand|japan|china|uae|united arab emirates|dubai|israel|mexico|brazil|philippines|malaysia|india)\b/g;
+export function commonAnswer(label, profile) {
+  const text = normalized(label);
+  const found = commonQuestions.filter((q) => q.test.test(text));
+  if (found.length !== 1) return "";
+  const [q] = found;
+  const saved = (id) => trim(profile.answers?.find((a) => a?.id === "common-" + id)?.answer);
+  // Permission to work is only known for the person's own country.
+  if (q.local) {
+    const country = normalized(saved("country"));
+    if (!country || !profile.local) return "";
+    if ((text.match(abroad) || []).some((name) => name !== country)) return "";
+  }
+  return saved(q.id);
+}
 export const blank = (profile = {}, prefs = {}) => ({
   profile: { ...initialProfile, ...profile },
   prefs: { ...initialPrefs, ...prefs },

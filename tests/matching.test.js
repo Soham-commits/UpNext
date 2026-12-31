@@ -59,7 +59,7 @@ test("a narrow search adds related roles without crossing stated limits", async 
   assert.deepEqual(result.nearby.map((n) => n.job.location).sort(), ["Bengaluru, India", "Mumbai, India"]);
   assert.ok(result.nearby.every((n) => n.why.length));
   assert.ok(result.nearby.find((n) => n.job.location.startsWith("Mumbai")).why.includes("Workplace not listed"));
-  // Routines and automatic applications only ever see exact matches.
+  // Routines only ever see exact matches.
   assert.equal((await collectJobs(query, read)).nearby, undefined);
 });
 

@@ -662,7 +662,7 @@ test("a profile can add a verified careers URL and narrow filters to selected co
   assert.deepEqual(errors, []);
 });
 
-test("a narrow search shows labelled close matches and never auto-applies to them", async (t) => {
+test("a narrow search shows labelled close matches and auto-applies only to the card chosen", async (t) => {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
   t.after(() => page.context().close());
   page.setDefaultTimeout(15000);
@@ -678,10 +678,11 @@ test("a narrow search shows labelled close matches and never auto-applies to the
       },
     }),
   );
-  let applied = 0;
+  const applied = [];
   await page.route("**/api/applications", (route) => {
-    if (route.request().method() === "POST") applied++;
-    return route.fallback();
+    if (route.request().method() !== "POST") return route.fallback();
+    applied.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { error: "Stopped by the test." } });
   });
   await page.goto(origin + "/app/");
   await register(page, "closematches");
@@ -693,13 +694,27 @@ test("a narrow search shows labelled close matches and never auto-applies to the
   assert.equal(await front.getByText("Related role", { exact: true }).count(), 0);
   await page.getByRole("button", { name: /^Swipe settings/ }).click();
   await page.getByRole("button", { name: /^Auto apply/ }).last().click();
-  await page.getByRole("dialog").getByRole("checkbox").check();
+  await page.getByRole("dialog").getByRole("checkbox", { name: /may share my contact details/ }).check();
+  await page.getByRole("dialog").getByRole("checkbox", { name: /privacy terms/ }).check();
+  if (process.env.UPNEXT_QA_DIR)
+    await page.screenshot({ path: process.env.UPNEXT_QA_DIR + "/auto-apply.png" });
   await page.getByRole("dialog").getByRole("button", { name: "Enable auto apply", exact: true }).click();
   await page.getByRole("button", { name: /Auto apply on/ }).waitFor();
   await page.locator(".pass-role").click();
   await front.getByText("Related role", { exact: true }).waitFor();
   await page.locator(".apply-role").click();
-  await page.waitForURL(/#apply\//);
-  assert.equal(applied, 0);
+  await page.getByText("Stopped by the test.").first().waitFor();
+  assert.deepEqual(
+    applied.map((body) => [body.job.id, body.mode, body.confirm]),
+    [[near.id, "submit", true]],
+  );
+  // Common answers are saved once and shown as a count in the settings.
+  await page.goto(origin + "/app/#profile/answers");
+  await page.getByLabel("Country you live in").fill("India");
+  await page.getByLabel(/^Do you need visa sponsorship/).selectOption("No");
+  await page.getByRole("button", { name: "Save answers", exact: true }).click();
+  await page.getByText("Answers saved").first().waitFor();
+  if (process.env.UPNEXT_QA_DIR)
+    await page.screenshot({ path: process.env.UPNEXT_QA_DIR + "/answers.png", fullPage: true });
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
 });

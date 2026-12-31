@@ -1,7 +1,8 @@
 import { randomUUID, createHash } from "node:crypto";
 import { details, Problem } from "./sources.js";
 import { openPortal } from "./portal-browser.js";
-import { fieldPlan, identify } from "./form.js";
+import { fieldPlan, identify, openQuestions } from "./form.js";
+import { matchesLocation } from "../src/app/domain.js";
 import { portalTarget } from "../src/app/portal.js";
 
 const lifetime = 15 * 60_000;
@@ -39,6 +40,14 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     if (!track || track.stage !== "Preparing" || track.history.some((h) => h.stage === "Applied"))
       throw checkForm("Open a role in Preparing to start a new application.");
     return track;
+  }
+  // Facts for one form: the saved profile, whether the job is in the person's
+  // own country, and whether they chose to accept standard terms.
+  function applicant(run) {
+    const { profile, tracks } = store.get(run.owner).data;
+    const country = profile.answers?.find((a) => a?.id === "common-country")?.answer;
+    const place = tracks.find((t) => t.job.id === run.jobId)?.job.location;
+    return { ...profile, terms: !!run.terms, local: !!country && matchesLocation(place, country) };
   }
   function assertActive(run) {
     if (!active(run)) throw expired();
@@ -104,8 +113,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     }
     const image = await run.browser.screenshot();
     assertActive(run);
-    const user = store.get(run.owner);
-    const fields = fieldPlan(raw, user.data.profile, run.completed);
+    const fields = fieldPlan(raw, applicant(run), run.completed);
     return {
       ...state(run),
       image,
@@ -120,8 +128,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     assertActive(run);
     if (raw.blocked) throw checkForm();
     const field = raw.fields.find((f) => identify(f) === body.field);
-    const user = store.get(run.owner);
-    const item = fieldPlan(raw, user.data.profile, run.completed).find((f) => f.id === body.field);
+    const item = fieldPlan(raw, applicant(run), run.completed).find((f) => f.id === body.field);
     if (!item || !field || run.phase === "submitted") throw checkForm();
     if (body.action === "focus") return run.browser.focus(field);
     if (body.confirm !== true)
@@ -148,9 +155,9 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       )
         throw new Problem("Check this answer.");
     }
-    await run.browser.write(field, value, file);
+    const kept = await run.browser.write(field, value, file);
     assertActive(run);
-    run.completed.set(body.field, file?.name ?? value);
+    run.completed.set(body.field, file?.name ?? kept ?? value);
   }
   async function act(run, body) {
     if (body.revision !== run.revision) throw checkForm();
@@ -222,8 +229,9 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     try {
       await authorize();
       const already = new Set();
-      const profile = store.get(owner).data.profile;
-      for (let i = 0; i < 30; i++) {
+      run.terms = policy.mode === "submit" && policy.terms === true;
+      const profile = applicant(run);
+      for (let i = 0; i < 40; i++) {
         const raw = await run.browser.read();
         assertActive(run);
         if (raw.blocked)
@@ -240,13 +248,20 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
         if (run.completed.has(field.id)) return needs("A field changed. Check your answers.");
         already.add(field.id);
         await authorize();
-        await answer(run, {
-          field: field.id,
-          action: field.type === "file" ? "attach" : "fill",
-          value: field.suggested?.value,
-          document: policy.document,
-          confirm: true,
-        });
+        try {
+          await answer(run, {
+            field: field.id,
+            action: field.type === "file" ? "attach" : "fill",
+            value: field.suggested?.value,
+            document: policy.document,
+            confirm: true,
+          });
+        } catch (e) {
+          // One stubborn answer shouldn't leave the rest of the form empty.
+          // A required one is still reported below.
+          assertActive(run);
+          if (!(e instanceof Problem) || field.type === "file") throw e;
+        }
         run.revision++;
         run.touched = Date.now();
       }
@@ -256,19 +271,25 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       run.revision++;
       if (raw.blocked) return needs("The employer needs you to verify your identity.");
       if (policy.mode !== "submit") return needs("Review your answers and submit when ready.");
-      // A choice, a preselected answer, an unidentified control or any
-      // unresolved requirement always needs a human. Never infer consent.
+      // An optional question can stay blank. A required one, a choice someone
+      // else made, or an unidentified control always needs a human.
+      const open = openQuestions(raw);
+      if (open.length)
+        return needs(
+          /r[eé]sum[eé]|\bcv\b/i.test(open[0]) && !policy.document
+            ? "This employer needs a résumé. Choose one in Auto apply settings."
+            : "Answer “" +
+                open[0].slice(0, 90) +
+                "”" +
+                (open.length > 1 ? " and " + (open.length - 1) + " more" : "") +
+                " to finish.",
+        );
+      if (raw.needsConsent && !run.terms)
+        return needs("Accept this employer’s terms, or allow standard terms in Auto apply settings.");
       if (
         !raw.canReview ||
         raw.unsupported ||
-        raw.needsConsent ||
-        fields.length !== raw.fields.length ||
-        fields.some(
-          (f) =>
-            (f.required && !f.filled) ||
-            (f.filled && !f.confirmed) ||
-            ["checkbox", "radio", "select-one"].includes(f.type),
-        ) ||
+        fields.some((f) => f.filled && !f.confirmed && ["checkbox", "radio"].includes(f.type)) ||
         !fields.some((f) => f.confirmed && f.current === profile.email && profile.email) ||
         !fields.some(
           (f) =>
@@ -293,6 +314,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       run.review = null;
       return needs(e instanceof Problem ? e.message : "Check the form before continuing.");
     } finally {
+      run.terms = false;
       run.busy = false;
     }
   }

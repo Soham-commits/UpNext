@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { normalized, trim } from "../src/app/domain.js";
+import { commonAnswer, normalized, trim } from "../src/app/domain.js";
 
 const contacts = new Map([
   ["name", "name"],
@@ -21,6 +21,7 @@ const contacts = new Map([
   ["contact number", "phone"],
   ["city", "city"],
   ["current city", "city"],
+  ["location", "city"],
   ["location city", "city"],
   ["current location", "city"],
   ["current city district", "city"],
@@ -45,15 +46,55 @@ const reserved =
 const choice =
   /\b(?:consent|agree|agreement|nda|non disclosure|acknowledg(?:e|ement|ment)|sign|affirm|initials|terms|permission|privacy|authorize|certify|declare|attest|signature|gender|ethnicity|race|veteran|disability|orientation|religion|citizenship|nationality|visa|sponsor(?:ship)?|authori[zs](?:ed|ation)|eligible|eligibility|legally|right to work|work permit|salary|compensation|remuneration|ctc|stipend|birth)\b/i;
 
+// Terms an applicant has to accept to apply at all. Messages, talent pools,
+// contracts and background checks are separate choices and never included.
+const terms =
+  /^(?=.*\b(?:privacy|personal data|personal information|data protection|terms|accurate|true and (?:correct|complete))\b)(?=.*\b(?:agree|consent|acknowledge|certify|confirm|accept|read)\b)(?!.*\b(?:whatsapp|sms|text messages?|marketing|newsletters?|alerts?|talent|community|future|nda|non disclosure|arbitration|background|sign|signature|initials|demographic|record(?:ed|ing)?|share|third part(?:y|ies)|not)\b)/;
+const picks = ["radio", "select-one", "combobox"];
+function pick(field, answer) {
+  const wanted = normalized(answer);
+  if (field.type === "combobox") return { value: trim(answer), text: trim(answer) };
+  if (field.type === "radio")
+    return normalized(field.option) === wanted ? { value: true, text: trim(field.option) } : undefined;
+  const found = field.options?.filter((o) => normalized(o.label) === wanted);
+  return found?.length === 1 ? { value: found[0].value, text: found[0].label } : undefined;
+}
+export const reusable = (field) => {
+  const label = normalized(field.question || field.label);
+  return (
+    !!label &&
+    !["file", "checkbox"].includes(field.type) &&
+    (field.type !== "radio" || !!field.question) &&
+    !contacts.has(label) &&
+    !reserved.test(label) &&
+    !choice.test(label)
+  );
+};
+
 export function suggestion(field, profile) {
-  const label = normalized(field.label);
-  if (
-    !label ||
-    reserved.test(label) ||
-    choice.test(label) ||
-    !["text", "tel", "email", "url", "textarea"].includes(field.type)
-  )
-    return;
+  const label = normalized(field.question || field.label);
+  if (!label || reserved.test(label)) return;
+  if (field.type === "checkbox")
+    return profile.terms && field.required && terms.test(normalized(field.label))
+      ? { source: "Accepted terms", value: true, text: "Accept" }
+      : undefined;
+  const common = commonAnswer(label, profile);
+  if (picks.includes(field.type) || (common && ["text", "textarea"].includes(field.type))) {
+    const city = field.type === "combobox" && contacts.get(label) === "city" && trim(profile.city);
+    const country = commonAnswer("Country", profile);
+    const exact =
+      !choice.test(label) &&
+      profile.answers?.filter((a) => a && !a.id?.startsWith("common-") && normalized(a.question) === label);
+    const answer = city
+      ? city + (country && !city.includes(",") ? ", " + country : "")
+      : (exact?.length === 1 && exact[0].answer) || common;
+    if (!trim(answer) || answer.length > (field.limit || 8000)) return;
+    const found = picks.includes(field.type)
+      ? pick(field, answer)
+      : { value: trim(answer), text: trim(answer) };
+    return found && { source: city ? "Profile" : "Approved answer", ...found };
+  }
+  if (choice.test(label) || !["text", "tel", "email", "url", "textarea"].includes(field.type)) return;
   const key = contacts.get(label);
   let value;
   if (key) {
@@ -65,13 +106,13 @@ export function suggestion(field, profile) {
       return;
     const name = trim(profile.name).split(/\s+/);
     if (key === "first" || key === "last") {
-      if (name.length !== 2) return;
-      value = name[key === "first" ? 0 : 1];
+      if (name.length === 2) value = name[key === "first" ? 0 : 1];
     } else value = profile[key];
     if (key === "github" && /^[a-z\d-]{1,39}$/i.test(value || "")) value = "https://github.com/" + value;
     if (["github", "linkedin", "website"].includes(key) && value && !/^https?:\/\//i.test(value))
       value = "https://" + value;
-  } else if (field.type === "text" || field.type === "textarea") {
+  }
+  if (!trim(value) && (field.type === "text" || field.type === "textarea")) {
     const approved = profile.answers?.filter((a) => a && normalized(a.question) === label);
     if (approved?.length === 1) value = approved[0].answer;
   }
@@ -135,10 +176,7 @@ export function inspectForm() {
       continue;
     const file = type === "file";
     if (!file && !visible(el)) continue;
-    if (el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") === "list") {
-      unsupported++;
-      continue;
-    }
+    const list = el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") === "list";
     const by = (el.getAttribute("aria-labelledby") || "")
       .split(" ")
       .map((id) => document.getElementById(id)?.innerText)
@@ -159,9 +197,19 @@ export function inspectForm() {
       )
     )
       label = el.name.replace(/(first|last)name/i, "$1 name").replace(/_/g, " ");
+    let question = "";
     if (type === "radio" || type === "checkbox") {
-      const section = el.closest("fieldset")?.querySelector("legend")?.innerText;
-      label = [section, raw].filter(Boolean).join(" · ");
+      const box = el.closest("fieldset,[role=radiogroup],[role=group],.application-question");
+      const named = (box?.getAttribute("aria-labelledby") || "")
+        .split(" ")
+        .map((id) => id && document.getElementById(id)?.innerText)
+        .filter(Boolean)
+        .join(" ");
+      const lead = (box?.innerText || "").split("\n").find((s) => /[\p{L}\p{N}]/u.test(s)) || "";
+      const options = [...(box?.querySelectorAll("input") || [])].map((o) => o.labels?.[0]?.innerText.trim());
+      question =
+        box?.querySelector("legend")?.innerText || named || (options.includes(lead.trim()) ? "" : lead);
+      label = [question, raw].filter(Boolean).join(" · ");
     }
     label = (label || "").replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim().replace(/:$/, "");
     if (!label || label.length > 300) {
@@ -169,8 +217,17 @@ export function inspectForm() {
       continue;
     }
     const hasChoice = type === "checkbox" || type === "radio";
-    const current = hasChoice ? el.checked : file ? el.files?.[0]?.name || "" : el.value;
-    const required = el.required || el.getAttribute("aria-required") === "true" || /[✱*]/.test(raw);
+    // Styled menus keep the chosen option beside an empty search box.
+    const chosen = list
+      ? el.closest('[class*="control"]')?.querySelector('[class*="single-value"]')
+      : null;
+    const current = hasChoice
+      ? el.checked
+      : file
+        ? el.files?.[0]?.name || ""
+        : (chosen?.innerText.replace(/\s+/g, " ").trim() ?? el.value) || "";
+    const required =
+      el.required || el.getAttribute("aria-required") === "true" || /[✱*]/.test(raw + question);
     const options =
       type === "select-one"
         ? Array.from(el.options)
@@ -180,8 +237,15 @@ export function inspectForm() {
         : undefined;
     fields.push({
       n,
-      type,
+      type: list ? "combobox" : type,
       label,
+      ...(hasChoice
+        ? {
+            question: question.replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim(),
+            option: raw.replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim(),
+            group: el.name,
+          }
+        : {}),
       required,
       current,
       options,
@@ -208,6 +272,17 @@ export function identify(field) {
     .digest("base64url")
     .slice(0, 22);
 }
+const sameGroup = (a, b) => a.type === "radio" && !!b.group && a.group === b.group;
+// Name every required question that is still open. An optional one can wait.
+export function openQuestions(raw) {
+  const open = raw.fields.filter(
+    (f) =>
+      f.required &&
+      (f.current === "" || f.current === false) &&
+      !(f.type === "radio" && raw.fields.some((o) => sameGroup(o, f) && o.current)),
+  );
+  return [...new Set(open.map((f) => f.question || f.label))];
+}
 export function fieldPlan(raw, profile, completed = new Map()) {
   const fields = [];
   const suggested = new Set();
@@ -217,7 +292,8 @@ export function fieldPlan(raw, profile, completed = new Map()) {
     if (reserved.test(label) || (file && !resume.test(label))) continue;
     const id = identify(field);
     const filled = field.current !== "" && field.current !== false;
-    const ready = !filled && !suggested.has(label) ? suggestion(field, profile) : null;
+    const settled = field.type === "radio" && raw.fields.some((f) => sameGroup(f, field) && f.current);
+    const ready = !filled && !settled && !suggested.has(label) ? suggestion(field, profile) : null;
     if (ready) suggested.add(label);
     fields.push({
       id,
@@ -226,6 +302,7 @@ export function fieldPlan(raw, profile, completed = new Map()) {
       required: field.required,
       options: field.options,
       limit: field.limit,
+      ...(reusable(field) ? { reusable: field.question || field.label, option: field.option } : {}),
       filled,
       current: field.current,
       suggested: ready || undefined,

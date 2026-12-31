@@ -14,7 +14,7 @@ import {
 import { Button, CheckField, Field, IconButton, Modal, useApp } from "./parts.jsx";
 import { api } from "./client.js";
 import { hosted } from "./environment.js";
-import { plural, taskNotice } from "./domain.js";
+import { commonQuestions, plural, taskNotice } from "./domain.js";
 import "./swipe-mode.css";
 
 const modes = [
@@ -24,7 +24,7 @@ const modes = [
     "submit",
     Zap,
     "Auto apply",
-    "Fill and submit a matching, complete form once. Pause if a choice, login or answer is needed.",
+    "Fill and submit the form once. Pause if a login or an answer you haven’t saved is needed.",
   ],
 ];
 
@@ -34,13 +34,15 @@ export function SwipeMode() {
   const [shown, show] = useState(false),
     [choice, set] = useState(active),
     [doc, select] = useState(""),
-    [allowed, consent] = useState(false);
+    [allowed, consent] = useState(false),
+    [terms, accept] = useState(false);
   if (guest) return null;
   const on = active !== "review";
   const begin = () => {
     set(active);
     consent(false);
-    select(documents.find((d) => d.id === data.automation?.document)?.id || "");
+    accept(!!data.automation?.terms);
+    select((documents.find((d) => d.id === data.automation?.document) || documents[0])?.id || "");
     show(true);
   };
   const close = () => show(false);
@@ -48,10 +50,17 @@ export function SwipeMode() {
     if (choice !== "review" && !allowed) return;
     const ok = await save((d) => ({
       ...d,
-      automation: { mode: choice, document: choice === "review" ? "" : doc },
+      automation: {
+        mode: choice,
+        document: choice === "review" ? "" : doc,
+        terms: choice === "submit" && terms,
+      },
     }));
     if (ok) close();
   };
+  const answered = commonQuestions.filter((q) =>
+    data.profile.answers.some((a) => a.id === "common-" + q.id),
+  ).length;
   const label = active === "submit" ? "Auto apply on" : active === "fill" ? "Auto fill on" : "Auto apply";
   return (
     <>
@@ -101,6 +110,20 @@ export function SwipeMode() {
                   }}
                   options={[["", "Don’t attach a file"], ...documents.map((d) => [d.id, d.name])]}
                 />
+                {!doc && (
+                  <p class="hint">
+                    Most employers require a résumé. Without one, UpNext has to stop and ask you.
+                  </p>
+                )}
+                <a class="swipe-answers" href="#profile/answers" onClick={close}>
+                  <span>
+                    <strong>Common questions</strong>
+                    <small>
+                      {answered} of {commonQuestions.length} answered. Each one saves a stop.
+                    </small>
+                  </span>
+                  <ArrowRight aria-hidden="true" />
+                </a>
                 <p class="muted swipe-disclosure">
                   Only for the cards you choose. Your preferences and filters still apply. The bell will
                   tell you when an employer needs you.
@@ -111,6 +134,12 @@ export function SwipeMode() {
                   answers{doc ? " and selected résumé" : ""} with that employer
                   {choice === "submit" ? " and submit a complete form without another review" : ""}.
                 </CheckField>
+                {choice === "submit" && (
+                  <CheckField checked={terms} onChange={accept}>
+                    Accept the application and privacy terms an employer requires. UpNext never agrees to
+                    marketing, WhatsApp messages or contracts for me.
+                  </CheckField>
+                )}
               </>
             )}
             {dialogError && (

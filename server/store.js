@@ -134,6 +134,7 @@ export function validState(data) {
     data.automation !== undefined &&
     (!["review", "fill", "submit"].includes(data.automation?.mode) ||
       typeof data.automation.document !== "string" ||
+      (data.automation.terms !== undefined && typeof data.automation.terms !== "boolean") ||
       data.automation.document.length > 80)
   )
     throw new Problem("Choose how a right swipe should work.");
