@@ -53,8 +53,18 @@ export function validateRoutine(r) {
   } catch {
     throw new Problem("Choose a valid time zone.");
   }
+  if (r.email !== undefined && typeof r.email !== "boolean")
+    throw new Problem("Check the routine’s schedule.");
   queryOf(r.query);
 }
+// Just enough of each routine to know when it is due.
+export const timetable = (routines) =>
+  routines
+    .filter((r) => r.enabled)
+    .map(({ id, enabled, time, zone, frequency, weekday, since, lastDay }) => ({
+      ...{ id, enabled, time, zone, frequency, weekday, since },
+      ...(lastDay ? { lastDay } : {}),
+    }));
 // Compare calendar fields in the user's zone. A repeated DST hour must run just once.
 export function due(r, now = new Date()) {
   if (!r.enabled) return false;
@@ -171,18 +181,21 @@ export function scheduler(store, search) {
       running.delete(key);
     }
   }
+  // Returns the routines that ran, as [account, routine] pairs.
   async function tick(now = new Date()) {
+    const ran = [];
     for (const { id } of store.scheduled()) {
       const user = store.get(id);
       for (const r of user?.data.routines || []) {
         if (due(r, now))
           try {
-            await run(id, r.id, true, now);
+            if (await run(id, r.id, true, now)) ran.push([id, r.id]);
           } catch {
             /* A changed or deleted schedule will be checked on the next pass. */
           }
       }
     }
+    return ran;
   }
   return { run, tick };
 }

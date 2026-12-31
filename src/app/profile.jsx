@@ -573,7 +573,7 @@ function Connect({ kind, title, connected, children, action, note, fields }) {
     </form>
   );
 }
-export function Connections({ mailOnly = false }) {
+export function Connections({ only }) {
   const { user } = useApp();
   const { gmail, ai, shared } = user.connections || {};
   if (!window.isSecureContext)
@@ -627,7 +627,8 @@ export function Connections({ mailOnly = false }) {
       </ol>
     </Connect>
   );
-  if (mailOnly) return mail;
+  if (only === "gmail") return mail;
+  if (only === "ai" && !shared) return <AiKey connected={ai} note={kept} />;
   return (
     <>
       <section class="panel stack">
@@ -673,13 +674,13 @@ const AiKey = ({ connected, note }) => (
     action="Test and connect"
     note={
       (connected ? "" : note + " ") +
-      "Your name, city, summary, skills, experience and education go to the provider with each question and job posting. Your email, phone and saved answers don’t."
+      "Your name, city, summary, skills, experience and education go to the provider with each question, job posting and email you ask for. Your email, phone and saved answers don’t."
     }
     fields={[{ name: "key", label: "API key", type: "password", placeholder: "Paste your key" }]}
   >
     <p>
-      UpNext already writes simple answers from your profile. With a free Google Gemini key, they fit each
-      job better.
+      With a free Google Gemini key, UpNext writes your emails and form answers for each job, and changes
+      them when you ask. Without one, it only fills in a plain draft from your profile.
     </p>
     <ol class="connect-steps">
       <li>

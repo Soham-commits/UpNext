@@ -11,7 +11,7 @@
 - **Set your search once.** Choose roles and locations. Filters and routines narrow those choices across 75 employer boards on Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee. Add more companies by pasting a supported careers link.
 - **Swipe or use your keyboard.** Left passes, right starts an application and a tap or ↑ opens details. On desktop, you can also switch to a list.
 - **Watch the form fill.** Review selected answers, attach a résumé and take control at any step. Some portals require their own browser window. Only mark a job **Applied** after the employer confirms.
-- **Follow up.** Save drafts, notes and reminders. AI and Gmail are optional. Scheduled searches use your computer while it’s awake and UpNext is running.
+- **Follow up.** Save drafts, notes and reminders. AI and Gmail are optional. Pick the kind of email and the address, and AI writes the rest in your words. On your own copy, scheduled searches run while your computer is awake and UpNext is open.
 
 ![Phone views of job preferences, a live opening and the application tracker](docs/images/workspace.jpg)
 

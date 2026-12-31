@@ -10,7 +10,8 @@ import { DatabaseSync } from "node:sqlite";
 import { openCatalog } from "./catalog.js";
 import { openStore } from "./store.js";
 import { Problem } from "./sources.js";
-import { get, put, del } from "@vercel/blob";
+import { get, put as upload, del, list } from "@vercel/blob";
+import { timetable } from "./schedule.js";
 
 const auth = () => (process.env.BLOB_READ_WRITE_TOKEN ? { token: process.env.BLOB_READ_WRITE_TOKEN } : {});
 const blobAdapter = {
@@ -28,7 +29,7 @@ const blobAdapter = {
     return { etag: r.blob.etag, data: Buffer.from(await new Response(r.stream).arrayBuffer()) };
   },
   async write(path, data, etag) {
-    const r = await put(path, data, {
+    const r = await upload(path, data, {
       ...auth(),
       access: "private",
       addRandomSuffix: false,
@@ -39,6 +40,16 @@ const blobAdapter = {
   },
   async remove(path, etag) {
     await del(path, { ...auth(), ifMatch: etag });
+  },
+  async list(prefix) {
+    const names = [];
+    let cursor;
+    do {
+      const page = await list({ ...auth(), prefix, cursor, limit: 1000 });
+      names.push(...page.blobs.map((b) => b.pathname));
+      cursor = page.hasMore ? page.cursor : undefined;
+    } while (cursor);
+    return names;
   },
 };
 const valid = (name) => /^[a-f0-9]{32}$/.test(name);
@@ -90,6 +101,55 @@ export function accountVault(secret, storage = blobAdapter) {
     const id = cookie?.split(".")[0];
     return valid(id) ? id : "";
   }
+  // Who has a routine and when it is due, so a scheduled check reads one small
+  // file instead of every account. The accounts stay the source of truth.
+  const timetables = "schedules/index.vault";
+  async function readIndex() {
+    const item = await storage.read(timetables);
+    return item && { etag: item.etag, accounts: JSON.parse(decrypt("schedules", item.data)) };
+  }
+  const writeIndex = (accounts, etag) =>
+    storage.write(timetables, seal("schedules", Buffer.from(JSON.stringify(accounts))), etag);
+  async function editIndex(change) {
+    for (let tries = 1; ; tries++) {
+      const index = await readIndex();
+      // The next scheduled check builds a missing index from the accounts.
+      if (!index) return;
+      const before = JSON.stringify(index.accounts);
+      change(index.accounts);
+      if (JSON.stringify(index.accounts) === before) return;
+      try {
+        return await writeIndex(index.accounts, index.etag);
+      } catch (error) {
+        if (tries === 6) throw error;
+        await new Promise((resolve) => setTimeout(resolve, tries * 50 + Math.random() * 100));
+      }
+    }
+  }
+  const planOf = (store) =>
+    store.scheduled().flatMap((row) => timetable(store.get(row.id)?.data.routines || []));
+  const put = (accounts, id, plan) => {
+    if (plan.length) accounts[id] = plan;
+    else delete accounts[id];
+  };
+  async function index() {
+    const found = await readIndex();
+    if (found) return found.accounts;
+    const accounts = {};
+    for (const path of await storage.list("profiles/")) {
+      const id = path.slice(9, -6);
+      if (!valid(id)) continue;
+      try {
+        const store = await open(id);
+        put(accounts, id, planOf(store));
+        await store.close();
+      } catch (e) {
+        console.warn("Schedule index error", e.name);
+      }
+    }
+    await writeIndex(accounts);
+    return accounts;
+  }
   async function open(id) {
     if (!id) return openStore(":memory:", { catalog });
     if (!valid(id)) throw new Problem("Check your sign-in.", 401);
@@ -104,6 +164,8 @@ export function accountVault(secret, storage = blobAdapter) {
       if (item) await writeFile(file, decrypt(id, item.data), { mode: 0o600 });
       const store = openStore(folder, { catalog, namespace: id });
       let changes = store.changes();
+      let plan = JSON.stringify(planOf(store));
+      store.plan = () => planOf(store);
       let poisoned = false;
       const close = store.close;
       store.close = async () => {
@@ -131,6 +193,12 @@ export function accountVault(secret, storage = blobAdapter) {
             if (!etag) throw Error("Unconfirmed edit");
           }
           changes = next;
+          const latest = planOf(store);
+          if (!store.scheduling && JSON.stringify(latest) !== plan)
+            await editIndex((accounts) => put(accounts, id, latest)).catch((e) =>
+              console.warn("Schedule index error", e.name),
+            );
+          plan = JSON.stringify(latest);
         } catch (e) {
           poisoned = true;
           const reason = e.constructor?.name || e.name;
@@ -146,5 +214,5 @@ export function accountVault(secret, storage = blobAdapter) {
       throw e;
     }
   }
-  return { namespace, open, catalog, close: () => publicDB.close() };
+  return { namespace, open, catalog, index, editIndex, close: () => publicDB.close() };
 }

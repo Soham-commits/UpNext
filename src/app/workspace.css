@@ -1630,3 +1630,54 @@ dd {
   .guest-header .btn { padding-inline: 13px; }
   .search-pair .field > span:first-child { font-size: 13px; }
 }
+.rewrite {
+  padding: 14px;
+  background: var(--wash);
+  border-radius: 14px;
+}
+.rewrite-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.rewrite-actions > .btn {
+  margin-left: auto;
+}
+.tweaks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.tweaks button {
+  min-height: 36px;
+  padding: 0 13px;
+  background: white;
+  border: 1px solid #dedee1;
+  border-radius: 99px;
+  font-size: 14px;
+  font-weight: 520;
+}
+.tweaks button:hover {
+  border-color: var(--muted);
+}
+.tweaks button:disabled {
+  opacity: 0.5;
+}
+.setup-step {
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.setup-step > p {
+  flex: 1 1 260px;
+}
+.setup-step small {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .tweaks button {
+    min-height: 44px;
+  }
+}

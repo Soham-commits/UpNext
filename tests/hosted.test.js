@@ -29,6 +29,10 @@ function memory() {
     async remove(path) {
       files.delete(path);
     },
+    async list(prefix) {
+      this.listed = (this.listed || 0) + 1;
+      return [...files.keys()].filter((path) => path.startsWith(prefix));
+    },
   };
 }
 const id = (n) => `ef1248be-f228-435f-bb88-1d057af6bc0${n}`;
@@ -168,3 +172,124 @@ test(
     t.diagnostic(storage.refused + " stale writes were refused and safely repeated");
   },
 );
+
+// Each caller is a separate browser with its own cookies.
+async function site(t, options) {
+  const service = cloudApi({ secret: "ab".repeat(32), readBoard, ...options });
+  const server = createServer((req, res) => service.handle(req, res)).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+    service.close();
+  });
+  const person = async (username, prefs) => {
+    let headers = { "x-upnext": "workspace", "content-type": "application/json" };
+    const call = async (path, body, method = body ? "POST" : "GET") => {
+      const res = await fetch("http://127.0.0.1:" + server.address().port + "/api/" + path, {
+        method,
+        headers,
+        body: body && JSON.stringify(body),
+      });
+      const text = await res.text();
+      assert.equal(res.status, 200, path + " " + text.slice(0, 300));
+      const cookie = res.headers.get("set-cookie");
+      if (cookie) headers = { ...headers, cookie: cookie.split(";")[0] };
+      return JSON.parse(text);
+    };
+    const data = { prefs, profile: { name: username, answers: [] } };
+    const user = await call("start", { username, password: "Private offline test profile", data });
+    headers = { ...headers, "x-upnext-id": user.id, "x-upnext-session": user.session };
+    return { user, call };
+  };
+  return { service, person };
+}
+const routine = (name, query, more) => ({
+  id: "routine-" + name,
+  name,
+  query,
+  frequency: "Daily",
+  weekday: "Mon",
+  time: "09:00",
+  zone: "Asia/Kolkata",
+  action: "save",
+  enabled: true,
+  since: "2026-12-14T00:00:00Z",
+  results: [],
+  ...more,
+});
+
+test("hosted routines run for every account with nobody signed in, once a day", async (t) => {
+  const storage = memory(),
+    mails = [];
+  const makeMail = () => ({
+    verify: async () => {},
+    sendMail: async (mail) => mails.push(mail),
+    close() {},
+  });
+  const { service, person } = await site(t, { storage, makeMail });
+  const search = async (query) => {
+    const jobs = postings.map((p) => ({
+      ...{ id: "lever:paytm:" + p.id, title: query.role, company: "Paytm", location: "Pune" },
+      ...{ url: p.hostedUrl, source: "Lever", description: "", requiredYear: "" },
+    }));
+    return { jobs, total: jobs.length, failed: [] };
+  };
+  const names = ["asha", "ravi"];
+  const people = [];
+  for (const name of names) {
+    const one = await person(name, { role: "Analyst " + name, sources: ["lever:paytm"] });
+    if (name === "asha") {
+      // Connections are checked with Gmail first. This stand-in accepts any.
+      one.user = {
+        ...one.user,
+        ...(await one.call("connect", {
+          ...{ kind: "gmail", email: "asha@gmail.com", password: "abcdefghijklmnop" },
+        })),
+      };
+    }
+    const { data, version } = one.user;
+    const routines = [routine(name + "-morning", data.prefs, { email: name === "asha" })];
+    one.user = await one.call("state", { data: { ...data, routines }, version }, "PUT");
+    people.push(one);
+  }
+  const morning = new Date("2026-12-15T03:40:00Z");
+  assert.equal(await service.tick(new Date("2026-12-15T03:00:00Z"), { search }), 0);
+  assert.equal(storage.listed, 1);
+  assert.equal(await service.tick(morning, { search }), 2);
+  assert.equal(await service.tick(new Date(+morning + 1_800_000), { search }), 0);
+  assert.equal(storage.listed, 1, "a check reads the index, not every account");
+  for (const [i, { call }] of people.entries()) {
+    const { data } = await call("session");
+    assert.equal(data.routines[0].lastDay, "2026-12-15");
+    assert.ok(data.tracks.length > 0);
+    assert.ok(data.tracks.every((track) => track.job.title === "Analyst " + names[i]));
+  }
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, "asha@gmail.com");
+  assert.match(mails[0].text, /jobs\.lever\.co/);
+
+  // A pause, or a deleted profile, takes effect at once.
+  const tomorrow = new Date("2026-12-16T03:40:00Z");
+  const { data, version } = await people[0].call("session");
+  const paused = data.routines.map((r) => ({ ...r, enabled: false }));
+  await people[0].call("state", { data: { ...data, routines: paused }, version }, "PUT");
+  await people[1].call("session", { confirm: true }, "DELETE");
+  assert.equal(await service.tick(tomorrow, { search }), 0);
+});
+
+test("two profiles never share filters, passes, routines or connections", async (t) => {
+  const { person } = await site(t, { storage: memory() });
+  const a = await person("first", { role: "Editor", location: "Pune", sources: ["lever:paytm"] });
+  const b = await person("second", { role: "Chef", sources: ["lever:cred"] });
+  const change = {
+    prefs: { ...a.user.data.prefs, mode: "Remote", type: "Internship" },
+    ...{ passed: ["job-1"], jobView: "list", automation: { mode: "fill", document: "" } },
+    routines: [routine("mine-only", a.user.data.prefs)],
+  };
+  await a.call("state", { data: { ...a.user.data, ...change }, version: a.user.version }, "PUT");
+  const [first, second] = [await a.call("session"), await b.call("session")];
+  assert.deepEqual(second.data, b.user.data);
+  assert.equal(first.data.prefs.mode, "Remote");
+  assert.deepEqual([second.data.prefs.role, second.data.prefs.sources], ["Chef", ["lever:cred"]]);
+  assert.deepEqual([second.data.routines, second.data.passed], [[], []]);
+});

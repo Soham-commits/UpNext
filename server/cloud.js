@@ -2,6 +2,8 @@ import { cloudBrowser } from "./cloud-browser.js";
 import { createApi, bodyOf } from "./api.js";
 import { Problem } from "./sources.js";
 import { accountVault } from "./vault.js";
+import { due, scheduler } from "./schedule.js";
+import { emailResults } from "./providers.js";
 
 // Requests that only change this account's file. When two arrive together the
 // second reads the saved copy and runs again, so quick swipes never collide.
@@ -16,7 +18,7 @@ const repeatable = new Set([
 ]);
 // Keep the public job cache and request limits warm. A request owns the only
 // handle to its temporary private database. Never cache a logged-in response.
-export function cloudApi({ secret, storage, readBoard, background, agentFactory } = {}) {
+export function cloudApi({ secret, storage, readBoard, background, agentFactory, makeMail } = {}) {
   const vault = accountVault(secret, storage);
   const limits = new Map();
   async function handle(req, res) {
@@ -30,6 +32,7 @@ export function cloudApi({ secret, storage, readBoard, background, agentFactory 
         store,
         clock: false,
         readBoard,
+        makeMail,
         hosted: {
           vault,
           id,
@@ -126,5 +129,49 @@ export function cloudApi({ secret, storage, readBoard, background, agentFactory 
       await release();
     }
   }
-  return { handle, close: vault.close };
+  // Runs every routine that is due, for every account. Nobody needs the app
+  // open. An account that changed meanwhile is tried again, then left for the
+  // next check.
+  async function tick(now = new Date(), { search, budget = 200_000 } = {}) {
+    const stop = Date.now() + budget;
+    const accounts = await vault.index();
+    const waiting = Object.entries(accounts).filter(([, plan]) => plan.some((r) => due(r, now)));
+    const checked = [];
+    let count = 0;
+    async function check([id, plan]) {
+      for (let tries = 0; tries < 2; tries++) {
+        const store = await vault.open(id);
+        store.scheduling = true;
+        try {
+          const ran = await scheduler(store, search).tick(now);
+          await store.persist();
+          count += ran.length;
+          checked.push([id, JSON.stringify(plan), store.plan()]);
+          for (const [owner, routine] of ran)
+            await emailResults(store, owner, routine, makeMail).catch(() => {});
+          return;
+        } catch (error) {
+          if (!error.retry) throw error;
+        } finally {
+          await store.close();
+        }
+      }
+    }
+    const line = async () => {
+      while (waiting.length && Date.now() < stop)
+        await check(waiting.shift()).catch((e) => console.warn("Routine error", e.name));
+    };
+    await Promise.all([line(), line(), line()]);
+    if (checked.length)
+      await vault.editIndex((latest) => {
+        for (const [id, before, plan] of checked) {
+          // Someone who just edited a routine already saved a newer entry.
+          if (JSON.stringify(latest[id]) !== before) continue;
+          if (plan.length) latest[id] = plan;
+          else delete latest[id];
+        }
+      });
+    return count;
+  }
+  return { handle, tick, close: vault.close };
 }

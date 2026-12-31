@@ -13,6 +13,10 @@ import {
   ChevronRight,
   Sparkles,
   CircleCheck,
+  Circle,
+  LoaderCircle,
+  Reply,
+  Undo2,
 } from "lucide-preact";
 import {
   Button,
@@ -29,17 +33,75 @@ import {
   useApp,
 } from "./parts.jsx";
 import { Connections } from "./profile.jsx";
-import { DocumentSelect, Assist } from "./opportunity.jsx";
-import { trim, uid, applicationText, contactEmail, plural } from "./domain.js";
+import { DocumentSelect } from "./opportunity.jsx";
+import {
+  trim,
+  uid,
+  applicationText,
+  contactEmail,
+  dateText,
+  emailKinds,
+  followUps,
+  plural,
+} from "./domain.js";
 import { api, localDateTime } from "./client.js";
+
+const tweaks = ["Shorter", "Friendlier", "More formal", "New subject"];
+// The person says what to change. UpNext's AI changes it.
+function Rewrite({ run, busy, undo }) {
+  const [note, set] = useState("");
+  async function submit(text) {
+    if (busy || !trim(text)) return;
+    if (await run(trim(text))) set("");
+  }
+  return (
+    <section class="rewrite stack compact">
+      <Field
+        as="textarea"
+        rows={2}
+        maxLength={600}
+        label="Ask for a change"
+        placeholder="Mention my final-year project, and ask for a short call"
+        value={note}
+        onValue={set}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            submit(note);
+          }
+        }}
+      />
+      <div class="rewrite-actions">
+        <div class="tweaks">
+          {tweaks.map((text) => (
+            <button key={text} type="button" disabled={busy} onClick={() => submit(text)}>
+              {text}
+            </button>
+          ))}
+        </div>
+        {undo && (
+          <button type="button" class="text-link" disabled={busy} onClick={undo}>
+            <Undo2 />
+            Undo
+          </button>
+        )}
+        <Button kind="sm" icon={Sparkles} busy={busy} disabled={!trim(note)} onClick={() => submit(note)}>
+          Change it
+        </Button>
+      </div>
+    </section>
+  );
+}
 
 export function Composer({ job, letter, draft }) {
   const getFile = useDownload();
   const { save, saving, mutate, user, documents, data, close } = useApp();
-  const gmail = user.connections?.gmail;
+  const { gmail, ai } = user.connections || {};
   const [stage, go] = useState(
     letter?.status === "Sent" ? "sent" : letter?.auto && letter.to ? "review" : "write",
   );
+  const [writing, setWriting] = useState(false),
+    [previous, remember] = useState(null);
   const [saved, setSaved] = useState(!!letter),
     [err, error] = useState("");
   const [form, set] = useState(() => ({
@@ -64,7 +126,60 @@ export function Composer({ job, letter, draft }) {
     setSaved(false);
   }
   const attachment = documents.find((d) => d.id === form.doc);
-  const target = { ...job, title: form.title, company: form.company };
+  const latest = useRef(form);
+  latest.current = form;
+  // Store the change while the email is under review, so what is sent is
+  // always what is on the screen.
+  async function change(next) {
+    if (stage !== "review") {
+      update(next);
+      return true;
+    }
+    const record = { ...form, ...next, updated: new Date().toISOString() };
+    const ok = await save((d) => {
+      if (d.letters.find((l) => l.id === form.id)?.status === "Sent")
+        throw Error("This message was already sent.");
+      return { ...d, letters: d.letters.map((l) => (l.id === form.id ? record : l)) };
+    });
+    if (ok) set(record);
+    return ok;
+  }
+  async function compose(note = "") {
+    if (writing) return false;
+    const started = form;
+    setWriting(true);
+    error("");
+    try {
+      const { subject, body, written, problem } = await api("write", {
+        job: {
+          ...{ title: form.title, company: form.company },
+          ...(job ? { location: job.location, description: job.description, skills: job.skills } : {}),
+        },
+        ...{ purpose: form.purpose, doc: form.doc, to: trim(form.to) },
+        ...(note ? { note, current: { subject: form.subject, body: form.body } } : {}),
+      });
+      // Someone who started typing keeps what they typed.
+      if (latest.current !== started) return false;
+      const done = await change({ subject, body, written: !!written, plain: problem || "" });
+      if (done && note) remember({ subject: started.subject, body: started.body });
+      return done;
+    } catch (e) {
+      error(e.message);
+      return false;
+    } finally {
+      setWriting(false);
+    }
+  }
+  useEffect(() => {
+    if (ai && job && !letter && !draft) compose();
+  }, []);
+  const rewrite = ai && (
+    <Rewrite
+      run={compose}
+      busy={writing || saving}
+      undo={previous && (() => change(previous).then((ok) => ok && remember(null)))}
+    />
+  );
   function back() {
     go("write");
     error("");
@@ -139,17 +254,18 @@ export function Composer({ job, letter, draft }) {
     review: "Review email",
     discard: "Delete draft?",
     settings: "Connect Gmail",
+    ai: "Add an AI key",
   }[stage];
   return (
     <Modal title={heading} className="wide" close={close} locked={saving}>
       {stage === "write" && (
         <div class="stack">
-          <Choices label="Purpose" options={["Inquiry", "Application", "Follow-up"]} {...bind("purpose")} />
+          <Choices label="Kind of email" options={emailKinds} {...bind("purpose")} />
           <div class="pair">
             <Field label="Company" placeholder="Company name" maxLength={130} {...bind("company")} />
             <Field
               label="Role or field"
-              placeholder="Optional for inquiries"
+              placeholder={form.purpose === "Application" ? "Role name" : "Optional"}
               maxLength={200}
               {...bind("title")}
             />
@@ -163,37 +279,35 @@ export function Composer({ job, letter, draft }) {
             {...bind("to")}
           />
           <div class="actions">
-            {trim(form.company) && (form.purpose === "Inquiry" || trim(form.title)) ? (
-              <Assist
-                job={target}
-                task={form.purpose}
-                receive={({ subject, body }) =>
-                  update({
-                    subject:
-                      form.purpose === "Follow-up"
-                        ? "Following up on the " + form.title + " role"
-                        : subject,
-                    body,
-                  })
-                }
-              />
+            {trim(form.company) ? (
+              <button type="button" class="text-link" disabled={writing} onClick={() => compose()}>
+                {writing ? <LoaderCircle class="spin" /> : <Sparkles />}
+                {writing ? "Writing…" : ai ? "Write it for me" : "Start from a draft"}
+              </button>
             ) : (
-              <p class="hint">
-                Add the company{form.purpose === "Inquiry" ? "" : " and role"}, and UpNext can write the
-                email.
-              </p>
+              <p class="hint">Add the company, and UpNext can write the email.</p>
             )}
           </div>
           <Field label="Subject" maxLength={240} {...bind("subject")} />
           <Field label="Message" as="textarea" rows={8} maxLength={16000} {...bind("body")} />
+          {form.body && rewrite}
+          {!ai && (
+            <p class="hint">
+              With an AI key, UpNext writes the subject and message from the posting and your profile, and
+              changes them when you ask.{" "}
+              <button type="button" class="text-link" onClick={() => go("ai")}>
+                Add a free key <ArrowRight />
+              </button>
+            </p>
+          )}
           <DocumentSelect {...bind("doc")} />
           <ErrorText>{err}</ErrorText>
           <div class="actions">
             {letter && <IconButton icon={Trash2} label="Delete draft" onClick={() => go("discard")} />}
-            <Button kind="outline" disabled={saving} onClick={() => persist(false)}>
+            <Button kind="outline" disabled={saving || writing} onClick={() => persist(false)}>
               Save draft
             </Button>
-            <Button arrow busy={saving} onClick={() => persist(true)}>
+            <Button arrow busy={saving} disabled={writing} onClick={() => persist(true)}>
               Review email
             </Button>
           </div>
@@ -231,7 +345,15 @@ export function Composer({ job, letter, draft }) {
           <Button kind="outline" icon={ArrowLeft} onClick={() => go("review")}>
             Back to review
           </Button>
-          <Connections mailOnly />
+          <Connections only="gmail" />
+        </div>
+      )}
+      {stage === "ai" && (
+        <div class="stack">
+          <Button kind="outline" icon={ArrowLeft} onClick={back}>
+            Back to email
+          </Button>
+          <Connections only="ai" />
         </div>
       )}
       {(stage === "review" || stage === "sent") && (
@@ -253,24 +375,35 @@ export function Composer({ job, letter, draft }) {
             )}
           </div>
           {stage === "sent" ? (
-            <p>Sent on {localDateTime(form.sentAt)}</p>
+            <p>
+              Sent on {localDateTime(form.sentAt)}
+              {form.replied ? " · They replied" : ""}
+            </p>
           ) : (
             <>
+              {form.plain && (
+                <p class="match verify">
+                  <Circle />
+                  <span>This is the plain version. {form.plain}</span>
+                </p>
+              )}
+              {rewrite}
               <div class="actions">
+                {letter && <IconButton icon={Trash2} label="Delete draft" onClick={() => go("discard")} />}
                 <Button kind="outline" icon={PenLine} onClick={back}>
                   Edit draft
                 </Button>
                 <Copy value={form.body} label="Copy message" />
+                {gmail ? (
+                  <Button icon={Send} busy={saving} disabled={writing} onClick={send}>
+                    Send with Gmail
+                  </Button>
+                ) : (
+                  <Button arrow onClick={() => go("settings")}>
+                    Connect Gmail
+                  </Button>
+                )}
               </div>
-              {gmail ? (
-                <Button icon={Send} busy={saving} onClick={send}>
-                  Send with Gmail
-                </Button>
-              ) : (
-                <Button arrow onClick={() => go("settings")}>
-                  Connect Gmail
-                </Button>
-              )}
               <ErrorText>{err}</ErrorText>
               <a class="text-link" href={mailto}>
                 Open in my email app <ArrowUpRight />
@@ -325,8 +458,8 @@ export function AutoEmail() {
     held = useRef(false);
   const wrote = new Set(data.letters.map((l) => l.to?.toLowerCase()));
   const told = new Set(data.letters.map((l) => l.jobId).filter(Boolean));
-  const recent = (id) => data.tracks.find((t) => t.job.id === id)?.created >= since;
-  const next = on && data.letters.find((l) => l.auto && ready(l) && (!l.jobId || recent(l.jobId)));
+  // Drafts from before the switch was on stay drafts.
+  const next = on && data.letters.find((l) => l.auto && ready(l) && l.updated >= since);
   const unwritten =
     on &&
     data.tracks.find((t) => {
@@ -347,6 +480,7 @@ export function AutoEmail() {
           const { title, company, location, description } = unwritten;
           const { subject, body } = await api("write", {
             job: { title, company, location, description },
+            to: contactEmail(unwritten),
             purpose: "Application",
             doc: data.outreach.document,
           });
@@ -389,9 +523,12 @@ export function AutoEmail() {
   return null;
 }
 
-function AddPeople() {
-  const { mutate, saving, data, user, toast } = useApp();
-  const [form, set] = useState({ to: "", company: "", title: "" }),
+function NewEmail() {
+  const { mutate, saving, data, user, toast, open } = useApp();
+  const { gmail, ai } = user.connections || {};
+  const empty = { to: "", company: "", title: "", note: "" };
+  const [purpose, pick] = useState("Inquiry"),
+    [form, set] = useState(empty),
     [err, error] = useState("");
   const bind = (key) => ({
     value: form[key],
@@ -401,63 +538,207 @@ function AddPeople() {
     },
   });
   const list = [...new Set(form.to.toLowerCase().match(/[^\s,;<>]+@[^\s,;<>]+/g) || [])];
-  const guess = list.length === 1 ? companyOf(list[0]) : "";
-  const sends = data.outreach?.auto && user.connections?.gmail;
-  return (
-    <form
-      class="panel stack"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const contacts = list.map((to) => ({
-          to,
-          title: trim(form.title),
-          company: trim(form.company) || companyOf(to),
-        }));
-        const unknown = contacts.find((c) => !c.company);
-        if (!contacts.length) return error("Enter an email address.");
-        if (unknown) return error("Add the company for " + unknown.to + ".");
-        const before = data.letters.length;
-        let count = 0;
-        const ok = await mutate(async (user) => {
-          try {
-            const next = await api("outreach", { contacts, version: user.version });
-            count = next.data.letters.length - before;
-            return next;
-          } catch (e) {
-            error(e.message);
-            return null;
-          }
+  const known = (to) =>
+    companyOf(to) || data.letters.find((l) => l.to?.toLowerCase() === to && l.company)?.company || "";
+  const guess = list.length === 1 ? known(list[0]) : "";
+  // A Gmail address doesn't say where someone works, so ask only then.
+  const unclear = list.some((to) => /@[^.]+\.[a-z]{2}/.test(to) && !known(to));
+  const sends = data.outreach?.auto && gmail;
+  const company = (
+    <Field label="Company" placeholder={guess || "Company name"} maxLength={130} {...bind("company")} />
+  );
+  const role = (
+    <Field
+      label="Role or field"
+      placeholder={data.prefs.role || "Optional"}
+      maxLength={200}
+      {...bind("title")}
+    />
+  );
+  async function submit(e) {
+    e.preventDefault();
+    const contacts = list.map((to) => ({
+      to,
+      title: trim(form.title),
+      company: trim(form.company) || known(to),
+    }));
+    const unknown = contacts.find((c) => !c.company);
+    if (!contacts.length) return error("Enter an email address.");
+    if (unknown) return error("Add the company for " + unknown.to + ".");
+    const before = new Set(data.letters.map((l) => l.id));
+    let made = [];
+    const ok = await mutate(async (user) => {
+      try {
+        const next = await api("outreach", {
+          ...{ contacts, purpose, version: user.version },
+          ...(trim(form.note) ? { note: trim(form.note) } : {}),
         });
-        if (!ok) return;
-        if (!count) return error("You’ve already written to " + (list.length > 1 ? "them" : list[0]) + ".");
-        set({ to: "", company: "", title: "" });
-        toast(plural(count, "email") + (sends ? " on the way" : " ready to check"));
-      }}
-    >
-      <h2>Write to someone</h2>
+        made = next.data.letters.filter((l) => !before.has(l.id));
+        return next;
+      } catch (e) {
+        error(e.message);
+        return null;
+      }
+    });
+    if (!ok) return;
+    if (!made.length)
+      return error(
+        `You’ve already written to ${list.length > 1 ? "them" : list[0]}. Choose “Follow up” to write again.`,
+      );
+    set(empty);
+    if (made.length === 1 && !sends) open({ kind: "compose", letter: made[0] });
+    else toast(plural(made.length, "email") + (sends ? " on the way" : " ready to check"));
+  }
+  return (
+    <form class="panel stack" onSubmit={submit}>
+      <Choices label="What kind of email?" options={emailKinds} value={purpose} onValue={pick} />
       <Field
-        label="Email"
+        label="Their email address"
         info="Up to 10, separated by commas"
+        inputMode="email"
+        autoCapitalize="none"
         placeholder="hiring@company.com"
         maxLength={1200}
         {...bind("to")}
       />
-      <div class="pair">
-        <Field label="Company" placeholder={guess || "Company name"} maxLength={130} {...bind("company")} />
-        <Field
-          label="Role or field"
-          placeholder={data.prefs.role || "Optional"}
-          maxLength={200}
-          {...bind("title")}
-        />
-      </div>
+      {ai ? (
+        <>
+          {unclear && company}
+          <details class="disclosure">
+            <summary>
+              Add details, if you like <ChevronRight />
+            </summary>
+            <div class="stack compact">
+              <div class="pair">
+                {!unclear && company}
+                {role}
+              </div>
+              <Field
+                as="textarea"
+                rows={2}
+                label="Anything to mention?"
+                placeholder="We met at the campus drive in March"
+                maxLength={600}
+                {...bind("note")}
+              />
+            </div>
+          </details>
+        </>
+      ) : (
+        <div class="pair">
+          {company}
+          {role}
+        </div>
+      )}
       <ErrorText>{err}</ErrorText>
       <div class="actions">
-        <Button type="submit" busy={saving} disabled={!list.length} icon={Sparkles}>
-          {sends ? "Write and send" : "Write for me"}
+        <Button type="submit" busy={saving} disabled={!list.length} icon={ai ? Sparkles : PenLine}>
+          {sends ? "Write and send" : ai ? "Write my email" : "Start a draft"}
         </Button>
       </div>
     </form>
+  );
+}
+
+// What each connection takes off the person's hands, and what is missing.
+function Autopilot() {
+  const { user, open } = useApp();
+  const { gmail, ai } = user.connections || {};
+  if (gmail && ai) return null;
+  const steps = [
+    [ai, "ai", "AI key", "writes the subject and message, and changes them when you ask", "Add a free key"],
+    [gmail, "gmail", "Gmail", "sends from your own address with your résumé attached", "Connect Gmail"],
+  ];
+  return (
+    <section class="panel stack">
+      <h2>{gmail || ai ? "One step left to automate this page" : "You’re writing emails by hand"}</h2>
+      {steps.map(([done, kind, name, does, action]) => (
+        <div class="split setup-step" key={kind}>
+          <p class={"match" + (done ? "" : " verify")}>
+            {done ? <CircleCheck /> : <Circle />}
+            <span>
+              <strong>{name}</strong> {does}.
+            </span>
+          </p>
+          {!done && (
+            <Button kind="outline sm" onClick={() => open({ kind })}>
+              {action}
+            </Button>
+          )}
+        </div>
+      ))}
+      <p class="hint">
+        Until then, UpNext starts a plain draft from your profile. You finish it and send it yourself.
+      </p>
+    </section>
+  );
+}
+
+function FollowUps() {
+  const { data, save, saving, mutate, open, toast } = useApp();
+  const [writing, setWriting] = useState("");
+  const due = followUps(data.letters).slice(0, 5);
+  if (!due.length) return null;
+  async function follow(letter) {
+    setWriting(letter.id);
+    let made;
+    await mutate(async (user) => {
+      try {
+        const { to, company, title } = letter;
+        const next = await api("outreach", {
+          contacts: [{ to, company, title }],
+          ...{ purpose: "Follow-up", version: user.version },
+        });
+        made = next.data.letters.find((l) => l.purpose === "Follow-up" && l.to === to.toLowerCase());
+        return next;
+      } catch (e) {
+        toast(e.message, true);
+        return null;
+      }
+    });
+    setWriting("");
+    if (made && !(data.outreach?.auto && made.auto)) open({ kind: "compose", letter: made });
+  }
+  return (
+    <section class="panel stack">
+      <h2>No reply yet?</h2>
+      {due.map((letter) => (
+        <div class="split setup-step" key={letter.id}>
+          <p>
+            <strong>{letter.company}</strong>
+            <small>
+              {letter.to} · {dateText(letter.sentAt)}
+            </small>
+          </p>
+          <div class="actions">
+            <Button
+              kind="outline sm"
+              disabled={saving}
+              onClick={() =>
+                save(
+                  (d) => ({
+                    ...d,
+                    letters: d.letters.map((l) => (l.id === letter.id ? { ...l, replied: true } : l)),
+                  }),
+                  "Marked as replied",
+                )
+              }
+            >
+              They replied
+            </Button>
+            <Button
+              kind="sm"
+              icon={Reply}
+              disabled={saving}
+              busy={writing === letter.id}
+              onClick={() => follow(letter)}
+            >
+              Write follow-up
+            </Button>
+          </div>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -520,13 +801,13 @@ function AutoEmailSettings() {
     </section>
   );
 }
-export function GmailDialog() {
+export function ConnectDialog({ kind }) {
   const { user, close, saving } = useApp();
   return (
-    <Modal title="Connect Gmail" close={close} locked={saving}>
+    <Modal title={kind === "ai" ? "Add an AI key" : "Connect Gmail"} close={close} locked={saving}>
       <div class="stack">
-        <Connections mailOnly />
-        {user.connections?.gmail && <Button onClick={close}>Done</Button>}
+        <Connections only={kind} />
+        {user.connections?.[kind] && <Button onClick={close}>Done</Button>}
       </div>
     </Modal>
   );
@@ -555,14 +836,16 @@ export function Outreach() {
   }
   return (
     <>
-      <Head title="Outreach" description="UpNext writes the email. You choose who gets it.">
+      <Head title="Outreach" description="Pick the kind of email and who gets it. UpNext writes the rest.">
         <Button icon={Plus} kind="outline" onClick={() => open({ kind: "compose" })}>
           Write my own
         </Button>
       </Head>
       <div class="columns">
         <div class="stack primary">
-          <AddPeople />
+          <Autopilot />
+          <NewEmail />
+          <FollowUps />
           <div class="split">
             <div class="segment">
               {["All", "Draft", "Sent"].map((s) => (
@@ -590,7 +873,7 @@ export function Outreach() {
                   <span>
                     {letter.subject}
                     <small>
-                      {letter.company} · {letter.problem || letter.status} ·{" "}
+                      {letter.company} · {letter.problem || (letter.replied ? "Replied" : letter.status)} ·{" "}
                       {localDateTime(letter.sentAt || letter.updated)}
                     </small>
                   </span>

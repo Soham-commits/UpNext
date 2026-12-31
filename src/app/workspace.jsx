@@ -19,7 +19,7 @@ import { Home, Notifications, Tracker, Routines } from "./activity.jsx";
 import { Jobs, AddJob } from "./jobs.jsx";
 import { JobDetail } from "./opportunity.jsx";
 import { Profile } from "./profile.jsx";
-import { AutoEmail, Outreach, Composer, GmailDialog } from "./outreach.jsx";
+import { AutoEmail, Outreach, Composer, ConnectDialog } from "./outreach.jsx";
 import "./workspace.css";
 import "./deck.css";
 
@@ -170,7 +170,8 @@ function useAccount(initial, toast, edits, exit) {
         reading = false;
       }
     };
-    const timer = setInterval(check, 3300);
+    // The hosted site pays for every check out of a small monthly allowance.
+    const timer = setInterval(check, hosted ? 9000 : 3300);
     document.addEventListener("visibilitychange", check);
     return () => {
       done = true;
@@ -529,7 +530,7 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
       {dialog?.kind === "takeover" && <Takeover key={dialog.job} jobId={dialog.job} live={dialog.live} />}
       {dialog?.kind === "command" && <Command />}
       {dialog?.kind === "add" && <AddJob />}
-      {dialog?.kind === "gmail" && <GmailDialog />}
+      {["gmail", "ai"].includes(dialog?.kind) && <ConnectDialog kind={dialog.kind} />}
       {dialog?.kind === "compose" && <Composer {...dialog} />}
       {dialog?.kind === "applied" && (
         <Modal close={close} title="Did you apply?">

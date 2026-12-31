@@ -51,7 +51,12 @@ for (const width of [1440, 390])
                 {
                   message: {
                     content: /job-search email/.test(options.body)
-                      ? "Hello there,\n\nI edited a campus paper and would like to help with your newsletter.\n\nAlex Rao"
+                      ? JSON.stringify({
+                          subject: /\\"request\\"/.test(options.body)
+                            ? "Can we talk this week?"
+                            : "Editing help from a campus editor",
+                          body: "Hello there,\n\nI edited a campus paper and would like to help with your newsletter.\n\nAlex Rao",
+                        })
                       : "ready",
                   },
                 },
@@ -105,6 +110,26 @@ for (const width of [1440, 390])
     await page.getByRole("dialog").getByRole("button", { name: "Sign in", exact: true }).click();
     await page.locator(".shell:not(.guest)").waitFor();
 
+    // Without connections the manual way still works, and says what is missing.
+    await page.goto(origin + "/app/#outreach");
+    await page.getByText("You’re writing emails by hand").waitFor();
+    await button("Ask for a referral").click();
+    await field("Their email address").fill("meera.shah@gmail.com");
+    await button("Start a draft").click();
+    await page.getByText("Add the company for", { exact: false }).waitFor();
+    await field("Company").fill("Mill House");
+    await shot("manual");
+    await button("Start a draft").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText("Could you refer me at Mill House?").waitFor();
+    await dialog.getByText("Hello Meera,", { exact: false }).waitFor();
+    assert.equal(await field("Ask for a change").count(), 0);
+    await button("Edit draft").click();
+    await dialog.getByRole("button", { name: "Add a free key" }).click();
+    await field("API key").waitFor();
+    await button("Back to email").click();
+    await button("Close").click();
+
     await page.goto(origin + "/app/#profile/settings");
     await field("Gmail address").fill("alex@gmail.com");
     await field("Google app password").fill("aaaa bbbb cccc dddd");
@@ -128,23 +153,35 @@ for (const width of [1440, 390])
     assert.doesNotMatch(await (await reply).text(), /abcdefghijklmnop|AIza/);
     await page.getByText("Gmail is connected · alex@gmail.com").waitFor();
 
-    // Drafts wait for a tap until automatic email is on.
+    // The kind and the address are enough. Nothing is sent without a tap
+    // until automatic email is on.
     await page.goto(origin + "/app/#outreach");
-    await field("Email").fill("asha@fold-press.co.in");
-    await button("Write for me").click();
-    await page.getByText("Fold press · Draft", { exact: false }).waitFor();
+    await button("Ask about openings").click();
+    await field("Their email address").fill("asha@fold-press.co.in");
+    assert.equal(await page.getByText("by hand").count(), 0);
+    await shot("form");
+    await button("Write my email").click();
+    await dialog.getByRole("heading", { name: "Editing help from a campus editor" }).waitFor();
     assert.equal(sent.length, 0);
+    await field("Ask for a change").fill("Ask for a call this week");
     await shot("draft");
-    await page.getByRole("button", { name: /Fold press · Draft/ }).click();
+    await button("Change it").click();
+    await dialog.getByRole("heading", { name: "Can we talk this week?" }).waitFor();
+    await button("Undo").click();
+    await dialog.getByRole("heading", { name: "Editing help from a campus editor" }).waitFor();
+    await button("Shorter").click();
+    await dialog.getByRole("heading", { name: "Can we talk this week?" }).waitFor();
     await button("Send with Gmail").click();
     await page.getByText("Fold press · Sent", { exact: false }).waitFor();
     assert.equal(sent.length, 1);
     assert.equal(sent[0].to, "asha@fold-press.co.in");
     assert.match(sent[0].text, /campus paper/);
+    assert.equal(sent[0].subject, "Can we talk this week?");
+    assert.equal(sent[0].attachments[0].filename, "offline.txt");
 
     await page.getByLabel("Write and send emails without asking me").click();
     await page.getByText("Automatic email is on").waitFor();
-    await field("Email").fill("ravi@north.example.org");
+    await field("Their email address").fill("ravi@north.example.org");
     await button("Write and send").click();
     await page.getByText("North · Sent", { exact: false }).waitFor();
 

@@ -10,7 +10,7 @@ import {
   writeAnswers,
   writeEmail,
 } from "../server/writer.js";
-import { contactEmail } from "../src/app/domain.js";
+import { contactEmail, emailKinds, emailText, firstName, followUps } from "../src/app/domain.js";
 
 const job = {
   id: "job-1",
@@ -213,4 +213,60 @@ test("only an address printed for applicants is used", () => {
   assert.equal(find("Beware of fraud. We only write from careers@fold.press"), "");
   assert.equal(find("Apply now. noreply@fold.press"), "");
   assert.equal(find("No address here"), "");
+});
+
+test("AI writes the subject too, and changes an email only the way it was asked", async () => {
+  const body = "Hello Asha,\n\nI edited Campus Weekly and would like to help with newsletters.\n\nAlex Rao";
+  const reply = (value) => replies(JSON.stringify(value));
+  const first = reply({ subject: "Newsletter editor from Campus Weekly", body });
+  const to = "asha.rao@fold.press";
+  const written = await writeEmail({
+    ...{ job, profile, ai, to, purpose: "Referral" },
+    options: { request: first.request },
+  });
+  assert.deepEqual(written, { subject: "Newsletter editor from Campus Weekly", body, written: true });
+  assert.match(JSON.stringify(first.calls), /Hello Asha/);
+
+  // Line breaks inside JSON, and a fact that only the request contains.
+  const raw = replies(`{"subject":"A short call?","body":"${body} I won 3 awards."}`);
+  const changed = await writeEmail({
+    ...{ job, profile, ai, current: written, note: "Mention my 3 awards" },
+    options: { request: raw.request },
+  });
+  assert.match(changed.body, /3 awards/);
+  assert.equal(changed.subject, "A short call?");
+
+  // An invented number is refused twice, and the email stays as it was.
+  const bad = { subject: "Hi", body: body + " I grew it by 900%." };
+  const kept = await writeEmail({
+    ...{ job, profile, ai, current: written, note: "Shorter" },
+    options: { request: replies(JSON.stringify(bad), JSON.stringify(bad)).request },
+  });
+  assert.equal(kept.written, undefined);
+  assert.equal(kept.body, body);
+  assert.match(kept.problem, /aren’t in your profile/);
+});
+
+test("every kind of email has a plain version, and quiet ones come back after five days", () => {
+  for (const [kind] of emailKinds)
+    for (const target of [job, { company: "Fold Press" }]) {
+      const { subject, body } = emailText(target, profile, kind, { to: "careers@fold.press" });
+      assert.ok(subject.length > 5 && body.length > 60, kind);
+      assert.doesNotMatch(subject + body, /undefined|  | \.|the +role/, kind);
+    }
+  assert.equal(firstName("asha.rao@fold.press"), "Asha");
+  assert.equal(firstName("careers.india@fold.press"), "");
+  assert.equal(firstName("arao@fold.press"), "");
+  const now = Date.parse("2026-12-20T00:00:00Z");
+  const sent = {
+    id: "1",
+    status: "Sent",
+    to: "a@b.co",
+    purpose: "Inquiry",
+    sentAt: "2026-12-10T00:00:00Z",
+  };
+  assert.deepEqual(followUps([sent], now), [sent]);
+  assert.deepEqual(followUps([{ ...sent, replied: true }], now), []);
+  assert.deepEqual(followUps([{ ...sent, sentAt: "2026-12-18T00:00:00Z" }], now), []);
+  assert.deepEqual(followUps([sent, { id: "2", to: "A@b.co", status: "Draft" }], now), []);
 });

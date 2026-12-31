@@ -45,7 +45,7 @@ import {
   ErrorText,
 } from "./parts.jsx";
 import { api, localDateTime, timeLabel } from "./client.js";
-import { stages, dateKey, dateText, searchLabel, plural, trim, uid, inbox, reminders } from "./domain.js";
+import { followUps, stages, dateKey, dateText, searchLabel, plural, trim, uid, inbox, reminders } from "./domain.js";
 import { JobList, Cover } from "./jobs.jsx";
 import { Stage } from "./opportunity.jsx";
 
@@ -95,6 +95,7 @@ function UpNext() {
   const next = reminders(data.tracks).slice(0, 3);
   const writing = data.tracks.find((t) => t.stage === "Preparing");
   const unfinished = data.letters.find((l) => l.status !== "Sent");
+  const quiet = followUps(data.letters)[0];
   return (
     <section class="panel next-up">
       <SectionTitle title="Up next" to="#notifications" action="Alerts" />
@@ -113,6 +114,14 @@ function UpNext() {
           title="Finish application"
           body={writing.job.title + " · " + writing.job.company}
           onClick={() => openJob(writing.job, true)}
+        />
+      )}
+      {quiet && (
+        <OptionRow
+          icon={Mail}
+          title={"No reply from " + quiet.company + " yet"}
+          body="Send a short follow-up"
+          href="#outreach"
         />
       )}
       {unfinished && (
@@ -139,7 +148,7 @@ function UpNext() {
           href="#routines"
         />
       )}
-      {!next.length && !writing && !unfinished && data.routines.length > 0 && (
+      {!next.length && !writing && !unfinished && !quiet && data.routines.length > 0 && (
         <OptionRow
           icon={Bookmark}
           title="Review your shortlist"
@@ -541,7 +550,8 @@ const taskLabels = {
   prepare: "Find matches and prepare drafts",
 };
 function RoutineForm({ item, close }) {
-  const { data, save, saving } = useApp();
+  const { data, save, saving, user } = useApp();
+  const gmail = user.connections?.gmail;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const limitBoards = (query) => ({
     ...query,
@@ -643,10 +653,17 @@ function RoutineForm({ item, close }) {
           {form.action === "search"
             ? "Each run keeps up to 10 results."
             : "Each run picks up to 10 new roles. It skips tracked jobs, passes and any stated graduation year that rules you out."}{" "}
-          No emails or applications are sent.
+          Nothing is sent to employers.
         </p>
         <CheckField checked={form.enabled} onChange={(enabled) => set({ ...form, enabled })}>
-          Run automatically on this server
+          Run automatically
+        </CheckField>
+        <CheckField
+          checked={!!form.email && !!gmail}
+          disabled={!gmail}
+          onChange={(email) => set({ ...form, email })}
+        >
+          Email me the jobs it finds{gmail ? " at " + gmail : " (connect Gmail in your profile first)"}
         </CheckField>
         <ErrorText>{err}</ErrorText>
         <Button type="submit" busy={saving} arrow>
@@ -758,11 +775,21 @@ export function Routines() {
             <p>Routines run on the UpNext server. You can close this tab.</p>
             <p class="hint">
               {hosted
-                ? "This site runs on demand. Use Run now to start a search. For unattended schedules, run UpNext on an always-on server."
+                ? "Your computer and phone can be off. A search starts within about 45 minutes of the time you choose."
                 : ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
                   ? "This server is on your computer. It must stay awake and running. Use an always-on host for searches while your device is off."
                   : "Searches can continue while your device is off if the host stays online."}
             </p>
+            {hosted && (
+              <a
+                class="text-link"
+                href="https://github.com/Soham-commits/UpNext#start-in-two-steps"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Run UpNext on my own computer <ArrowUpRight />
+              </a>
+            )}
             <a class="text-link" href="#notifications">
               See notifications <ArrowRight />
             </a>

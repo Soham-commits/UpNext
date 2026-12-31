@@ -165,7 +165,13 @@ test("automatic email needs permission, and writes once per address", async (t) 
     );
   await assert.rejects(() => send(state.data.letters[0]), /Turn on/);
   const on = { auto: true, document: "", since: new Date().toISOString() };
-  state = store.save(user.id, { ...state.data, outreach: on }, state.version);
+  const earlier = new Date(Date.now() - 1000).toISOString();
+  const old = state.data.letters.map((l) => ({ ...l, updated: earlier }));
+  state = store.save(user.id, { ...state.data, letters: old, outreach: on }, state.version);
+  // A draft left unsent before the switch was on stays a draft.
+  await assert.rejects(() => send(state.data.letters[0]), /Turn on/);
+  const fresh = old.map((l) => ({ ...l, updated: on.since }));
+  state = store.save(user.id, { ...state.data, letters: fresh }, state.version);
   state = await send(state.data.letters[0]);
   const again = {
     ...state.data.letters.find((l) => l.status === "Sent"),

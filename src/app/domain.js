@@ -1395,10 +1395,14 @@ export function applicationText(job, profile, inquiry = false) {
       : company
         ? `Are you hiring at ${company}?`
         : "Upcoming opportunities"
-    : `Application for the ${title} role`;
+    : title
+      ? `Application for the ${title} role`
+      : `Application to ${company || "your team"}`;
   const intro = inquiry
     ? `I’m looking for work${title ? " in " + title : ""} and wanted to ask you directly. Are you hiring${company ? " at " + company : ""} now, or do you expect to in the next few months?`
-    : `I’m applying for the ${title} role${company ? " at " + company : ""}.`;
+    : title
+      ? `I’m applying for the ${title} role${company ? " at " + company : ""}.`
+      : `I’d like to apply for a role${company ? " at " + company : " with you"}.`;
   const highlights = parts(profile.skills)
     .filter((s) => mentionsSkill(job, s))
     .slice(0, 4);
@@ -1414,6 +1418,80 @@ export function applicationText(job, profile, inquiry = false) {
       .filter(Boolean)
       .join("\n\n"),
   };
+}
+export const emailKinds = [
+  ["Inquiry", "Ask about openings"],
+  ["Application", "Apply for a role"],
+  ["Referral", "Ask for a referral"],
+  ["Follow-up", "Follow up"],
+  ["Thank you", "Say thank you"],
+];
+// "asha.rao@" is most likely Asha. "careers@" and "arao@" don't say.
+export function firstName(email) {
+  const [, name] = trim(email).match(/^([a-z]{3,20})[._][a-z]{2,}[^@]*@/i) || [];
+  if (!name || /^(?:careers?|jobs?|hiring|talent|recruit\w*|human|people|team|info|contact|hello|support|admin|office|india|global|campus|work|join|apply|the)$/i.test(name))
+    return "";
+  return name.charAt(0).toUpperCase() + name.slice(1).toLowerCase();
+}
+// The plain version of each email, for when no AI is connected.
+export function emailText(job, profile, purpose, { to = "", earlier } = {}) {
+  if (purpose === "Application" || purpose === "Inquiry")
+    return applicationText(job, profile, purpose === "Inquiry");
+  const { title, company } = job;
+  const role = title ? `the ${title} role` : "";
+  const at = company ? " at " + company : "";
+  const hello = `Hello${firstName(to) ? " " + firstName(to) : purpose !== "Referral" && company ? " " + company + " team" : ""},`;
+  const name = profile.name || "";
+  const text = {
+    Referral: [
+      title ? `Referral for ${role}${at}` : company ? `Could you refer me at ${company}?` : "Could you refer me?",
+      [
+        `I’d like to apply for ${role || "a role"}${at}. Would you be open to referring me, or pointing me to the right person?`,
+        profile.summary,
+        "No problem at all if you can’t.",
+      ],
+    ],
+    "Follow-up": [
+      earlier?.subject
+        ? "Re: " + earlier.subject.replace(/^(?:re:\s*)+/i, "")
+        : "Following up on " + (role || "my message"),
+      [
+        `I wrote to you about ${role || "work"}${at} and wanted to check whether you’ve had a chance to look.`,
+        "I’m still interested, and happy to send anything else that helps.",
+      ],
+    ],
+    "Thank you": [
+      "Thank you for your time",
+      [
+        `Thank you for taking the time to talk with me about ${role || "working"}${at}.`,
+        "I’m still interested, and happy to share anything else you need.",
+      ],
+    ],
+  }[purpose];
+  return {
+    subject: text[0],
+    body: [hello, ...text[1], `Thank you,${name ? "\n" + name : ""}`].filter(Boolean).join("\n\n"),
+  };
+}
+// Sent, quiet for five days, and nothing written to that address since.
+export function followUps(letters, now = Date.now()) {
+  const day = 86_400_000;
+  return letters.filter((l) => {
+    const age = (now - Date.parse(l.sentAt)) / day;
+    return (
+      l.status === "Sent" &&
+      !l.replied &&
+      l.purpose !== "Thank you" &&
+      age >= 5 &&
+      age <= 30 &&
+      !letters.some(
+        (o) =>
+          o !== l &&
+          trim(o.to).toLowerCase() === trim(l.to).toLowerCase() &&
+          (o.replied || o.status !== "Sent" || o.sentAt > l.sentAt || o.purpose === "Follow-up"),
+      )
+    );
+  });
 }
 export function dateKey(value = new Date()) {
   const d = new Date(value);

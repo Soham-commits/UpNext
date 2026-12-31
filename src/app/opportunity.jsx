@@ -170,20 +170,18 @@ function TrackNotes({ job, item }) {
     </section>
   );
 }
-export function Assist({ job, task, receive }) {
+function Assist({ job, receive }) {
   const { user } = useApp();
   const [loading, busy] = useState(false),
     [err, error] = useState("");
-  const fit = task === "fit";
-  if (fit && !user.connections?.ai) return null;
+  if (!user.connections?.ai) return null;
   async function submit() {
     busy(true);
     error("");
     try {
       const { title, company, location, description, skills } = job;
       const details = { title, company, location, description, skills };
-      if (fit) receive((await api("assist", { job: details })).text);
-      else receive(await api("write", { job: details, purpose: task }));
+      receive((await api("assist", { job: details })).text);
     } catch (e) {
       error(e.message);
     } finally {
@@ -194,7 +192,7 @@ export function Assist({ job, task, receive }) {
     <>
       <button type="button" class="text-link" disabled={loading} onClick={submit}>
         {loading ? <LoaderCircle class="spin" /> : <Sparkles />}
-        {loading ? "Writing…" : fit ? "Explain my match" : "Write it for me"}
+        {loading ? "Writing…" : "Explain my match"}
       </button>
       <ErrorText>{err}</ErrorText>
     </>
@@ -229,7 +227,7 @@ function Match({ job }) {
           {line}
         </p>
       ))}
-      <Assist task="fit" job={job} receive={show} />
+      <Assist job={job} receive={show} />
       {ai && <p class="prose">{ai}</p>}
     </section>
   );

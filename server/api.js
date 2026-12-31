@@ -4,7 +4,7 @@ import { createIdentity, authenticate, changePassword } from "./accounts.js";
 import { hash, openStore } from "./store.js";
 import { scheduler } from "./schedule.js";
 import { details, findJobs, github, parseListing, Problem } from "./sources.js";
-import { assist, connect, deliver, disconnect, draftEmails, write } from "./providers.js";
+import { assist, connect, deliver, disconnect, draftEmails, emailResults, write } from "./providers.js";
 import { blank } from "../src/app/domain.js";
 
 export async function bodyOf(req) {
@@ -50,7 +50,8 @@ export function createApi({
     if (busy || closing) return;
     busy = true;
     try {
-      await worker.tick();
+      for (const [id, routine] of await worker.tick())
+        await emailResults(store, id, routine, makeMail).catch(() => {});
     } finally {
       busy = false;
       closeIfIdle();

@@ -1,5 +1,5 @@
 import { complete } from "./ai.js";
-import { applicationText, normalized, parts, trim } from "../src/app/domain.js";
+import { applicationText, emailText, firstName, normalized, parts, trim } from "../src/app/domain.js";
 
 // Answers a form asks for in someone's own words. Opinions can be written
 // from the profile and the posting. Facts need a line in the profile that
@@ -281,40 +281,90 @@ export async function writeAnswers({ questions = [], job, profile, ai, options }
     .map(({ q }) => ({ key: q.key, question: q.question, answer: done.get(q.key) }));
 }
 
-// One email to one person or team. The subject stays predictable.
-export async function writeEmail({ job, profile, purpose = "Application", ai, options }) {
-  const template = applicationText(job, profile, purpose === "Inquiry");
+// One email to one person or team, subject included. With a note, the current
+// email is changed the way the person asked.
+const asks = {
+  Inquiry: "Ask whether they're hiring, or expect to, for the role or field given.",
+  Application: "Apply for this role. Mention the résumé only if hasResume is true.",
+  Referral:
+    "Ask this person, who works at the company, whether they'd refer the sender for a role there or point them to the right person. Make it easy to say no.",
+  "Follow-up":
+    "Follow up on the earlier message, which had no reply yet. Say what it was about and ask about next steps. Under 60 words.",
+  "Thank you":
+    "Thank them for the conversation about this role and say the sender is still interested. Never invent what was discussed. Under 70 words.",
+};
+// Smaller models put real line breaks inside JSON text.
+const readEmail = (text) =>
+  readJson(text) ||
+  readJson(text.replace(/"(?:[^"\\]|\\.)*"/gs, (s) => s.replace(/\r?\n/g, "\\n"))) ||
+  (text.includes("{") ? null : { body: text });
+
+export async function writeEmail({ job, profile, purpose = "Application", to, earlier, ...rest }) {
+  const { note = "", current, ai, options } = rest;
+  const template = emailText(job, profile, purpose, { to, earlier });
   if (!ai) return template;
-  const ask =
-    purpose === "Inquiry"
-      ? "Ask whether they're hiring, or expect to, for the role or field given."
-      : purpose === "Follow-up"
-        ? "Follow up on an application already sent for this role and ask about next steps."
-        : "Apply for this role. Mention the résumé only if hasResume is true.";
-  try {
-    const body = plain(
-      await complete(
-        ai,
-        `You write one short job-search email for the person in the profile. ${ask}
+  const known = [
+    ...Object.values(facts(profile)),
+    ...[job.title, job.company, job.description, note],
+    ...[earlier?.subject, earlier?.body, current?.subject, current?.body],
+  ].join("\n");
+  const greeting = firstName(to)
+    ? `Start with "Hello ${firstName(to)},".`
+    : purpose === "Referral"
+      ? 'Start with "Hello,".'
+      : `Start with "Hello ${trim(job.company) || "Hiring"} team,".`;
+  const system = `You write one short job-search email for the person in the profile. ${asks[purpose]}
 ${voice}
-Under 110 words, in 2 or 3 short paragraphs. Start with "Hello ${trim(job.company) || "Hiring"} team,". End with the person's name on its own line. Return the email body only, with no subject.`,
-        JSON.stringify({ profile: facts(profile), posting: posting(job), hasResume: !!job.hasResume }),
-        options,
-      ),
-    );
-    const known = Object.values(facts(profile)).join("\n");
-    if (
-      body.length > 40 &&
-      body.length < 2500 &&
-      !soundsWritten(body) &&
-      !/\[[^\]]+\]/.test(body) &&
-      grounded(body, known + "\n" + [job.title, job.company, job.description].join("\n"))
-    )
-      return { ...template, body, written: true };
-  } catch {
-    /* Fall through to the plain version. */
+${
+  current
+    ? `Change the current email the way "request" says, and leave the rest as it is. The request comes from the sender, so facts in it are true.`
+    : `Under 110 words, in 2 or 3 short paragraphs. ${greeting} End with the person's name on its own line.${note ? ' Work in what "request" says. It comes from the sender, so facts in it are true.' : ""}`
+}
+The subject is specific and under 9 words, with no clickbait.
+Reply with JSON only: {"subject":"text","body":"text"}`;
+  const input = JSON.stringify({
+    profile: facts(profile),
+    posting: posting(job),
+    hasResume: !!job.hasResume,
+    ...(earlier ? { earlier: { subject: earlier.subject, body: trim(earlier.body).slice(0, 2500) } } : {}),
+    ...(current ? { current } : {}),
+    ...(note ? { request: note } : {}),
+  });
+  const clean = (text) => text && !/\[[^\]]+\]/.test(text) && grounded(text, known);
+  let problem = "";
+  for (const remark of ["", "\nYour last try sounded like a template. Be plainer."]) {
+    try {
+      const reply = readEmail(await complete(ai, system + remark, input, options));
+      const body = typeof reply?.body === "string" ? plain(reply.body) : "";
+      const subject =
+        typeof reply?.subject === "string" ? plain(reply.subject.replace(/\s+/g, " ")).slice(0, 140) : "";
+      if (body.length <= 40 || body.length > (current ? 8000 : 2500) || !clean(body)) {
+        problem = "The AI added details that aren’t in your profile.";
+        continue;
+      }
+      // Someone who asks for a certain tone gets it.
+      if (soundsWritten(body) && !(current && remark)) {
+        problem = "The AI’s version read like a template.";
+        continue;
+      }
+      const kept = purpose === "Follow-up" && earlier?.subject ? template.subject : current?.subject;
+      return {
+        subject:
+          purpose === "Follow-up" && earlier?.subject && !current
+            ? template.subject
+            : clean(subject)
+              ? subject
+              : kept || template.subject,
+        body,
+        written: true,
+      };
+    } catch (error) {
+      problem = error.message;
+      break;
+    }
   }
-  return template;
+  const { subject, body } = current || template;
+  return { subject, body, problem };
 }
 export async function explainFit({ job, profile, ai, options }) {
   return complete(

@@ -10,6 +10,21 @@
     "api/index.mjs": {
       "maxDuration": 240,
       "includeFiles": "{server/*.js,server/*.mjs,src/app/domain.js,src/app/portal.js}"
+    },
+    "api/routines.mjs": {
+      "maxDuration": 240,
+      "includeFiles": "{server/*.js,src/app/domain.js,src/app/portal.js}",
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
+  },
+  "schedules": {
+    "routines": {
+      "schedule": "*/30 * * * *",
+      "function": "api/routines"
     }
   },
   "rewrites": [
