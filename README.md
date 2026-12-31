@@ -22,4 +22,13 @@
 
 Keep the terminal open. Try [Live jobs](http://localhost:4173/app/#jobs) or [Internships in India](http://localhost:4173/app/?type=Internship&location=India#jobs). Each classmate runs their own copy. SQLite starts automatically.
 
-**From source**, run `npm ci` then `npm run local`. [Storage, recovery and troubleshooting](docs/hosting.md)
+### Or clone the newest version
+
+```sh
+git clone https://github.com/Soham-commits/UpNext
+cd UpNext
+npm ci
+npm run local
+```
+
+Run `git pull` and `npm ci` to update. Your profile stays in `.upnext` in your home directory. [Storage, recovery and troubleshooting](docs/hosting.md)
