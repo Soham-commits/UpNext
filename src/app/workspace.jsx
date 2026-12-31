@@ -1,5 +1,5 @@
 import { hosted } from "./environment.js";
-import { ApplicationSignal } from "./swipe-mode.jsx";
+import { ApplicationSignal, Takeover } from "./takeover.jsx";
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preact/hooks";
 import { Check, X } from "lucide-preact";
 import { api, isActive } from "./client.js";
@@ -142,7 +142,7 @@ function useAccount(initial, toast, edits, exit) {
   }, []);
   // Only poll while a job is active. Keep a later swipe or edit in place
   // if a slower poll was started on the previous account version.
-  const running = user.tasks?.some((t) => t.status === "running");
+  const running = user.tasks?.some((t) => ["running", "queued"].includes(t.status));
   useEffect(() => {
     if (!running || initial.guest) return;
     let done = false,
@@ -152,7 +152,10 @@ function useAccount(initial, toast, edits, exit) {
       const started = current.current;
       reading = true;
       try {
-        const tasks = await api("applications");
+        // Start the next one in line as soon as there is room for it.
+        const count = (status) => started.tasks.filter((t) => t.status === status).length;
+        const ready = count("queued") > 0 && count("running") < 3;
+        const tasks = await (ready ? api("applications/next", {}) : api("applications"));
         if (
           !done &&
           current.current === started &&
@@ -519,6 +522,7 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
           }
         />
       )}
+      {dialog?.kind === "takeover" && <Takeover key={dialog.job} jobId={dialog.job} live={dialog.live} />}
       {dialog?.kind === "command" && <Command />}
       {dialog?.kind === "add" && <AddJob />}
       {dialog?.kind === "compose" && <Composer {...dialog} />}

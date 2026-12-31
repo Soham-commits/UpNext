@@ -1,0 +1,97 @@
+.takeover.dialog {
+  width: min(520px, calc(100% - 28px));
+}
+.takeover.live.dialog {
+  width: min(96vw, 1120px);
+}
+.takeover.live .dialog-inside {
+  padding: 22px;
+}
+.takeover.live .dialog-header {
+  margin-bottom: 16px;
+}
+.takeover.live .agent-live,
+.takeover.live .agent-start {
+  margin-bottom: 0;
+}
+.takeover-role strong,
+.takeover-role small,
+.takeover-site strong,
+.takeover-site small {
+  display: block;
+}
+.takeover-role strong {
+  font-weight: 600;
+}
+.takeover-role small,
+.takeover-site small {
+  color: var(--muted);
+  font-size: 15px;
+  margin-top: 4px;
+}
+.takeover-site {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--wash);
+}
+.takeover-question {
+  display: grid;
+  gap: 8px;
+}
+.takeover-question .field > span:first-child,
+.takeover-list legend {
+  overflow-wrap: anywhere;
+}
+.takeover-question .check-row {
+  font-size: 14px;
+  color: var(--muted);
+}
+.takeover-list {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.takeover-list legend {
+  font-weight: 560;
+  margin-bottom: 8px;
+}
+.takeover-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0;
+  background: var(--bg);
+}
+.takeover-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 14px;
+}
+.takeover-links svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+.needs-you {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.active-applications .option-row > svg {
+  flex: none;
+}
+.active-applications .btn {
+  flex: none;
+}
+.active-note {
+  padding: 12px 0 4px;
+}
+.takeover.live .agent-rail {
+  padding-inline: 18px;
+}

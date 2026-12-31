@@ -1,20 +1,8 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import {
-  ArrowRight,
-  Bell,
-  Check,
-  ChevronDown,
-  CirclePause,
-  FileCheck2,
-  Hand,
-  LoaderCircle,
-  X,
-  Zap,
-} from "lucide-preact";
-import { Button, CheckField, Field, IconButton, Modal, useApp } from "./parts.jsx";
-import { api } from "./client.js";
+import { useState } from "preact/hooks";
+import { ArrowRight, Check, ChevronDown, FileCheck2, Hand, Zap } from "lucide-preact";
+import { Button, CheckField, Field, Modal, useApp } from "./parts.jsx";
 import { hosted } from "./environment.js";
-import { commonQuestions, plural, taskNotice } from "./domain.js";
+import { commonQuestions } from "./domain.js";
 import "./swipe-mode.css";
 
 const modes = [
@@ -125,9 +113,9 @@ export function SwipeMode() {
                   <ArrowRight aria-hidden="true" />
                 </a>
                 <p class="muted swipe-disclosure">
-                  Only for the cards you choose. Your preferences and filters still apply. The bell will
-                  tell you when an employer needs you.
-                  {hosted ? " Private browsers close after eight minutes." : ""}
+                  Only for the cards you choose. Keep swiping while UpNext fills the forms. If one gets
+                  stuck, it asks you, then carries on once you give control back.
+                  {hosted ? " Keep this tab open while it works." : ""}
                 </p>
                 <CheckField checked={allowed} onChange={consent}>
                   When I swipe right or tap Apply on a card, UpNext may share my contact details, approved
@@ -158,96 +146,5 @@ export function SwipeMode() {
         </Modal>
       )}
     </>
-  );
-}
-
-export function ApplicationSignal({ suppressed }) {
-  const { user, data, openJob, go, dialog, page, arg, save } = useApp();
-  const [current, show] = useState(null);
-  const seen = useRef(new Set());
-  const tasks = user.tasks || [];
-  const notices = tasks.map((t) => taskNotice(data, t)).filter((n) => n && !n.read && n.manual);
-  const key = notices.map((n) => n.id).join();
-  useEffect(() => {
-    if (
-      suppressed ||
-      dialog ||
-      document.querySelector("dialog[open]") ||
-      page === "notifications" ||
-      page === "apply"
-    )
-      return;
-    const next = notices.find((n) => !seen.current.has(n.id));
-    if (!next) return;
-    seen.current.add(next.id);
-    show(next.id);
-  }, [key, dialog, page, arg, suppressed]);
-  useEffect(() => {
-    if (!current) return;
-    const t = setTimeout(() => show(null), 8500);
-    return () => clearTimeout(t);
-  }, [current]);
-  const selected = notices.find((n) => n.id === current);
-  const target = selected && data.tracks.find((t) => t.job.id === selected.job)?.job;
-  if (suppressed || !target || page === "notifications" || page === "apply" || dialog) return null;
-  return (
-    <div class="app-signal" role="status" aria-live="polite" key={current}>
-      <button
-        type="button"
-        onClick={() => {
-          show(null);
-          if (notices.length > 1) go("notifications");
-          else {
-            save((d) => ({
-              ...d,
-              seenApplications: [current, ...(d.seenApplications || [])].slice(0, 300),
-            }));
-            openJob(target, selected.id.endsWith("-needs"));
-          }
-        }}
-      >
-        <Bell />
-        <span>
-          <strong>
-            {notices.length > 1 ? plural(notices.length, "application") + " need you" : selected.title}
-          </strong>
-          <small>{notices.length > 1 ? "See all in Notifications" : target.title}</small>
-        </span>
-        <ArrowRight />
-      </button>
-      <IconButton icon={X} label="Dismiss application alert" onClick={() => show(null)} />
-    </div>
-  );
-}
-
-export function RunningApplications() {
-  const { user, data, mutate, saving } = useApp();
-  const rows = (user.tasks || []).filter((t) => t.status === "running");
-  if (!rows.length) return null;
-  return (
-    <section class="panel list-panel active-applications" aria-label="In progress">
-      {rows.map((row) => {
-        const job = data.tracks.find((t) => t.job.id === row.job)?.job;
-        if (!job) return null;
-        return (
-          <div class="note-row" key={row.task}>
-            <div class="option-row">
-              <LoaderCircle class="spin" />
-              <span>
-                <strong>{job.company}</strong>
-                <small>{job.title}</small>
-                <small>{row.message}</small>
-              </span>
-            </div>
-            <IconButton
-              icon={CirclePause}
-              label={"Stop applying at " + job.company}
-              disabled={saving}
-              onClick={() => mutate(() => api("applications/cancel", { jobId: job.id, task: row.task }))}
-            />
-          </div>
-        );
-      })}
-    </section>
   );
 }

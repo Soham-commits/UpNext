@@ -12,12 +12,24 @@ const attempted = "Submission attempted. Check the employer’s confirmation bef
 // sent. Routines never reach this queue.
 const validFor = (job, filter) =>
   filter.sources.includes(job.board) && (filterJob(job, filter) || !!nearMatch(job, filter));
-const signature = ({ prefs, profile, automation }) => hash(JSON.stringify([prefs, profile, automation]));
+// Agreement covers the preferences, contact details and settings at that moment.
+// Saving one more answer for next time doesn't withdraw it.
+const signature = ({ prefs, profile, automation }) => {
+  const { answers, ...contact } = profile;
+  return hash(JSON.stringify([prefs, contact, automation]));
+};
+const pause = (n) => new Promise((resolve) => setTimeout(resolve, 60 + n * 90 + Math.random() * 120));
+const waiting = "Waiting for its turn.";
+// Forms filled at once, and finished pages kept open for their owner. More
+// than this and a paused page closes. Handing it back opens it again.
+const atOnce = 3;
+const keptOpen = 4;
 
 // A right swipe authorizes work on exactly one signed posting. A background
 // task owns no long-lived account credentials. Reopening an old task or just
 // visiting a URL never starts another application.
-export async function enqueue({ store, agent, hosted, readBoard, background, owner, session, key, body }) {
+export async function enqueue(context) {
+  const { store, owner, session, body } = context;
   const account = store.get(owner);
   const { data } = account;
   const policy = data.automation;
@@ -56,33 +68,135 @@ export async function enqueue({ store, agent, hosted, readBoard, background, own
   if (store.attempted(owner, job.id) || store.task(owner, job.id))
     throw new Problem("Check your existing application first.", 409);
   const track = previous ? { ...moveTrack(previous, "Preparing"), job } : makeTrack(job, "Preparing");
-  const task = randomUUID(),
-    jobId = job.id,
-    consent = signature(data);
   const canFill = !!portalTarget(job);
-  const busy = account.tasks.filter((t) => t.status === "running").length >= 3;
-  const running = canFill && !busy;
   const next = {
     ...data,
     tracks: [track, ...data.tracks.filter((t) => t !== previous)],
-    passed: (data.passed || []).filter((id) => id !== jobId),
+    passed: (data.passed || []).filter((id) => id !== job.id),
   };
   store.save(owner, next, body.version, { fromClient: true });
   store.setTask(owner, {
-    job: jobId,
-    task,
+    job: job.id,
+    task: randomUUID(),
     session,
-    status: running ? "running" : "needs",
-    message: !canFill
-      ? handoff
-      : busy
-        ? "Three forms are already running. Open this one to continue."
-        : "Checking the opening and preparing your form.",
+    status: canFill ? "queued" : "needs",
+    message: canFill ? waiting : handoff,
+    request: { query, policy, compact: body.compact === true, consent: signature(data), answers: [] },
   });
-  await store.persist?.();
-  const reply = store.get(owner);
-  if (!running) return reply;
+  await launch(context);
+  return store.get(owner);
+}
 
+// Only the questions this form asked can be answered here, and only with a
+// choice it offered. The person's own words are stored with this application.
+function checkAnswers(questions, given) {
+  if (!Array.isArray(given) || given.length > 30) throw new Problem("Check your answers.");
+  return given.flatMap(({ key, value } = {}) => {
+    const q = questions.find((item) => item.key === key);
+    if (!q) throw new Problem("This form changed. Check your answers.", 409);
+    const offered = (v) => typeof v === "string" && q.options?.includes(v);
+    const ok =
+      q.type === "check"
+        ? value === true
+        : q.type === "list"
+          ? Array.isArray(value) && value.length > 0 && value.every(offered)
+          : q.type === "choice"
+            ? offered(value)
+            : ["text", "textarea", "combobox"].includes(q.type) &&
+              typeof value === "string" &&
+              !!value.trim() &&
+              value.length <= (q.limit || 8000);
+    if (!ok) throw new Problem("Check your answer to “" + q.question.slice(0, 80) + "”.");
+    return [{ key, answer: typeof value === "string" ? value.trim() : value }];
+  });
+}
+
+// Give one form back after a pause. It goes to the front of the line, on the
+// page that is still open or on a fresh one filled with the same answers.
+export async function resume(context) {
+  const { store, owner, session, body } = context;
+  const account = store.get(owner);
+  const { data } = account;
+  const row = typeof body.jobId === "string" && store.task(owner, body.jobId);
+  const shown = account.tasks.find((t) => t.job === body.jobId);
+  const job = data.tracks.find((t) => t.job.id === body.jobId && t.stage === "Preparing")?.job;
+  if (!row || !job || row.task !== body.task || !["needs", "stopped"].includes(shown?.status))
+    throw new Problem("This application has already moved on. Check notifications.", 409);
+  if (body.confirm !== true || !portalTarget(job))
+    throw new Problem("Finish this application on the employer’s site.", 409);
+  const past = row.request ? JSON.parse(row.request) : { query: queryOf(data.prefs), answers: [] };
+  const active = ["fill", "submit"].includes(data.automation?.mode) ? data.automation : past.policy;
+  if (!active) throw new Problem("Choose a swipe mode and confirm what UpNext may share first.", 403);
+  const policy = { ...active, document: past.policy?.document || active.document };
+  if (body.document) policy.document = body.document;
+  if (body.terms === true) policy.terms = true;
+  if (policy.document && !account.documents.some((doc) => doc.id === policy.document))
+    throw new Problem("Choose an available résumé.");
+  const fresh = checkAnswers(shown.questions || [], body.answers || []);
+  const token =
+    typeof body.token === "string" && body.token
+      ? body.token.slice(0, 2000)
+      : row.session === session
+        ? row.token
+        : "";
+  store.setTask(owner, {
+    job: job.id,
+    task: randomUUID(),
+    session,
+    token,
+    status: "queued",
+    message: waiting,
+    created: 0,
+    request: {
+      ...past,
+      policy,
+      compact: body.compact === true,
+      consent: signature(data),
+      reviewed: body.reviewed === true,
+      answers: [...fresh, ...past.answers.filter((a) => !fresh.some((f) => f.key === a.key))],
+    },
+  });
+  await launch(context);
+  return store.get(owner);
+}
+
+export async function advance(context) {
+  await launch(context);
+  return context.store.tasks(context.owner);
+}
+
+// Start what fits and leave the rest in line. The open workspace asks again
+// whenever a place is free, and each finished form starts the next.
+async function launch(context, since = Date.now()) {
+  const { store, owner, background } = context;
+  const rows = store.claimWaiting(owner, atOnce);
+  await store.persist?.();
+  for (const row of rows)
+    background(
+      processOne(context, row)
+        .catch(() => {
+          /* A timed-out task surfaces in the inbox. */
+        })
+        .then(async () => {
+          // A hosted function has a fixed time to live, so it only starts
+          // another form while there is plenty left.
+          if (!context.hosted) return launch(context);
+          if (Date.now() - since > 60_000) return;
+          const { vault, id } = context.hosted;
+          const db = await vault.open(id);
+          try {
+            await launch({ ...context, store: db }, since);
+          } finally {
+            await db.close();
+          }
+        })
+        .catch(() => {}),
+    );
+}
+
+async function processOne({ store, agent, hosted, readBoard, owner }, row) {
+  const { job: jobId, task, session } = row;
+  const { query, policy, compact, consent, answers, reviewed } = JSON.parse(row.request);
   async function withAccount(work) {
     if (!hosted) return work(store, agent);
     const db = await hosted.vault.open(hosted.id);
@@ -99,7 +213,7 @@ export async function enqueue({ store, agent, hosted, readBoard, background, own
       current = db.get(owner)?.data;
     if (
       !current ||
-      db.user(key) !== owner ||
+      !db.signedIn(owner, session) ||
       row?.task !== task ||
       row.status !== "running" ||
       row.session !== session ||
@@ -115,9 +229,9 @@ export async function enqueue({ store, agent, hosted, readBoard, background, own
       throw changed();
   }
   const authorize = () => withAccount((db) => check(db));
-  async function finish(message, token = "", status = "needs") {
+  async function finish(message, token = "", status = "needs", questions) {
     // Retry only the private bookkeeping update. Never replay a portal action.
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 6; i++) {
       try {
         return await withAccount((db) => {
           const row = db.task(owner, jobId);
@@ -126,52 +240,70 @@ export async function enqueue({ store, agent, hosted, readBoard, background, own
             status = "attempted";
             message = attempted;
           }
-          if (db.user(key) !== owner || signature(db.get(owner).data) !== consent) {
+          if (!db.signedIn(owner, session) || signature(db.get(owner).data) !== consent) {
             token = "";
+            questions = undefined;
             if (status === "needs") message = changed().message;
           }
-          db.setTask(owner, { job: jobId, task, session, status, token, message });
+          if (token && db.paused(owner, jobId, Date.now() - 8 * 60_000) >= keptOpen) token = "";
+          db.setTask(owner, { job: jobId, task, session, status, token, message, questions });
           return !!token;
         });
       } catch (error) {
-        if (error.status !== 409 || i === 2) throw error;
+        if (error.status !== 409 || i === 5) throw error;
+        await pause(i);
       }
     }
   }
-  async function processOne() {
-    let token = "",
-      keep = false;
-    try {
-      const current = await details(job.board, job.listingId, readBoard, { fresh: true, hint: job.url });
-      if (
-        !validFor(current, prefs) ||
-        !validFor(current, query) ||
-        portalTarget(current) !== portalTarget(job) ||
-        current.id !== jobId ||
-        current.company !== job.company ||
-        current.title !== job.title ||
-        current.location !== job.location ||
-        Date.parse(current.expires) <= Date.now()
-      )
-        throw new Problem("The employer changed this opening. Check the latest details.", 409);
-      const prepared = await withAccount(async (db, forms) => {
-        check(db);
-        return forms.prepare(
-          owner,
-          session,
-          { jobId, compact: body.compact === true, policy, verified: current },
-          authorize,
-        );
-      });
-      token = prepared.token;
-      if (policy.mode !== "submit" || !prepared.review) {
-        await authorize();
-        keep = await finish(prepared.message || "Check the employer’s form.", token);
-        return;
-      }
-      // Reload the session and policy immediately before the one-shot claim.
-      // The live agent checks the exact reviewed controls again before clicking.
-      const result = await withAccount(async (db, forms) => {
+  let token = row.token,
+    keep = false;
+  try {
+    const { data } = store.get(owner) || {};
+    const job = data?.tracks.find((t) => t.job.id === jobId)?.job;
+    if (!job) throw changed();
+    const prefs = queryOf(data.prefs);
+    const current = await details(job.board, job.listingId, readBoard, { fresh: true, hint: job.url });
+    if (
+      !validFor(current, prefs) ||
+      !validFor(current, query) ||
+      portalTarget(current) !== portalTarget(job) ||
+      current.id !== jobId ||
+      current.company !== job.company ||
+      current.title !== job.title ||
+      current.location !== job.location ||
+      Date.parse(current.expires) <= Date.now()
+    )
+      throw new Problem("The employer changed this opening. Check the latest details.", 409);
+    const prepared = await withAccount(async (db, forms) => {
+      check(db);
+      const options = { jobId, compact, policy, verified: current, answers, reviewed };
+      if (token)
+        try {
+          return await forms.resume(owner, session, { ...options, token }, authorize);
+        } catch (e) {
+          // Nothing was sent. A closed browser opens again with the answers.
+          if (![410, 503].includes(e.status)) throw e;
+          await forms.handle(owner, session, "stop", { token }).catch(() => {});
+          token = "";
+          await authorize();
+        }
+      return forms.prepare(owner, session, options, authorize);
+    });
+    token = prepared.token;
+    if (policy.mode !== "submit" || !prepared.review) {
+      await authorize();
+      keep = await finish(
+        prepared.message || "Check the employer’s form.",
+        token,
+        "needs",
+        prepared.questions,
+      );
+      return;
+    }
+    // Reload the session and policy immediately before the one-shot claim.
+    // The live agent checks the exact reviewed controls again before clicking.
+    const submit = () =>
+      withAccount(async (db, forms) => {
         check(db);
         return forms.handle(owner, session, "action", {
           action: "submit",
@@ -182,25 +314,30 @@ export async function enqueue({ store, agent, hosted, readBoard, background, own
           revision: prepared.revision,
         });
       });
-      if (result?.confirmed)
-        await finish(
-          "The employer displayed a confirmation. Review the result and update your tracker.",
-          "",
-          "confirmed",
-        );
-      else await finish(attempted, "", "attempted");
-    } catch (e) {
-      await finish(
-        e instanceof Problem ? e.message : "Couldn’t finish this form. Review the employer’s site.",
-      );
-    } finally {
-      if (token && !keep) await agent.handle(owner, session, "stop", { token }).catch(() => {});
+    let result;
+    for (let i = 0; ; i++) {
+      try {
+        result = await submit();
+        break;
+      } catch (e) {
+        // Another swipe saved first, so the claim was never made and the
+        // button was never pressed. Anything later is not repeated.
+        if (!e.retry || i === 5) throw e;
+        await pause(i);
+      }
     }
+    if (result?.confirmed)
+      await finish(
+        "The employer displayed a confirmation. Review the result and update your tracker.",
+        "",
+        "confirmed",
+      );
+    else await finish(attempted, "", "attempted");
+  } catch (e) {
+    await finish(
+      e instanceof Problem ? e.message : "Couldn’t finish this form. Review the employer’s site.",
+    );
+  } finally {
+    if (token && !keep) await agent.handle(owner, session, "stop", { token }).catch(() => {});
   }
-  background(
-    processOne().catch(() => {
-      /* A timed-out task surfaces in the inbox. */
-    }),
-  );
-  return reply;
 }

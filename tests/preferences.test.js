@@ -263,6 +263,9 @@ test("upgrading the original board list leaves custom selections and deliberatel
   const secondEdition = database.start(
     blank({}, { sources: initialPrefs.sources.slice(0, 60), boardVersion: 2 }),
   ).user;
+  const fifthEdition = database.start(
+    blank({}, { sources: initialPrefs.sources.slice(0, 161), boardVersion: 5 }),
+  ).user;
   const own = database.start(blank({}, { sources: ["rubrik"] })).user;
   const current = database.start(blank({}, { sources: initialPrefs.sources.slice(0, 30) })).user;
   database.close();
@@ -271,6 +274,7 @@ test("upgrading the original board list leaves custom selections and deliberatel
   assert.deepEqual(store.get(previous.id).data.prefs.sources, initialPrefs.sources);
   assert.deepEqual(store.get(own.id).data.prefs.sources, ["rubrik"]);
   assert.deepEqual(store.get(secondEdition.id).data.prefs.sources, initialPrefs.sources);
+  assert.deepEqual(store.get(fifthEdition.id).data.prefs.sources, initialPrefs.sources);
   assert.equal(store.get(current.id).data.prefs.sources.length, 30);
 });
 

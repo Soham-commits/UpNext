@@ -119,8 +119,7 @@ function formData(store, owner, jobId, document) {
   const profile = Object.fromEntries(fields.map((key) => [key, source[key]]));
   // Work history stays here, so settle what depends on it before leaving.
   const company = store.get(owner).data.tracks.find((t) => t.job.id === jobId)?.job.company;
-  if (workedFor(source, company))
-    profile.answers = profile.answers.filter((a) => a.id !== "common-former");
+  if (workedFor(source, company)) profile.answers = profile.answers.filter((a) => a.id !== "common-former");
   if (!document) return { profile };
   if (typeof document !== "string") throw new Problem("Choose your résumé.");
   const record = store.file(owner, document);
@@ -158,7 +157,7 @@ export function cloudBrowser(store, { secret, driver = Sandbox, readBoard }) {
       throw expired();
     }
   }
-  async function launch(owner, session, { jobId, compact, verified, policy }, authorize) {
+  async function launch(owner, session, { jobId, compact, verified, policy, answers }, authorize) {
     const job = getTrack(store, owner, jobId);
     if (store.attempted(owner, jobId))
       throw new Problem(
@@ -182,7 +181,7 @@ export function cloudBrowser(store, { secret, driver = Sandbox, readBoard }) {
       await authorize?.();
       const view = await call(box, {
         route: policy ? "prepare" : "start",
-        body: { jobId, compact: compact === true },
+        body: { jobId, compact: compact === true, answers },
         job: current,
         ...formData(store, owner, jobId, policy?.document),
         policy,
@@ -193,6 +192,24 @@ export function cloudBrowser(store, { secret, driver = Sandbox, readBoard }) {
       await stopBox(box);
       throw e;
     }
+  }
+  // Give the same private browser back to UpNext. One that is about to expire
+  // can't finish safely, so the caller opens a fresh form instead.
+  async function resume(owner, session, { jobId, token, policy, answers, reviewed }, authorize) {
+    const ref = unpack(owner, session, token);
+    if (ref.jobId !== jobId || ref.until - Date.now() < 100_000) throw expired();
+    getTrack(store, owner, jobId);
+    if (store.attempted(owner, jobId))
+      throw new Problem("This submission was already attempted. Check your email.", 409);
+    const box = await reconnect(ref);
+    await authorize?.();
+    const view = await call(box, {
+      route: "resume",
+      body: { jobId, token: ref.token, answers, reviewed },
+      ...formData(store, owner, jobId, policy.document),
+      policy,
+    });
+    return { ...view, token, until: ref.until };
   }
   async function handle(owner, session, route, body) {
     if (route === "start") return launch(owner, session, { jobId: body.jobId, compact: body.compact });
@@ -236,6 +253,7 @@ export function cloudBrowser(store, { secret, driver = Sandbox, readBoard }) {
   return {
     handle,
     prepare: launch,
+    resume,
     close() {},
     async stop(owner, session) {
       await Promise.all(

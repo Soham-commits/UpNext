@@ -1,4 +1,4 @@
-import { enqueue } from "./queue.js";
+import { advance, enqueue, resume } from "./queue.js";
 import { createAgent } from "./agent.js";
 import { createIdentity, authenticate, changePassword } from "./accounts.js";
 import { hash, openStore } from "./store.js";
@@ -215,22 +215,28 @@ export function createApi({
           if (
             !task ||
             task.task !== body.task ||
-            task.status !== "running" ||
+            !["running", "queued"].includes(task.status) ||
             store.attempted(id, body.jobId)
           )
             throw new Problem("This application has already moved on. Check notifications.", 409);
+          if (task.status === "queued" && task.token)
+            await agent.handle(id, task.session, "stop", { token: task.token }).catch(() => {});
           store.setTask(id, {
-            ...task,
+            job: task.job,
+            task: task.task,
+            session: task.session,
             updated: Date.now(),
             status: "stopped",
             message: "Stopped. Check your draft before continuing.",
           });
           return send(store.get(id));
         }
-        if (route === "POST applications") {
+        // Swipe a card, give a form back, or start the next one in line.
+        const step = { "POST applications": enqueue, "POST applications/resume": resume }[route];
+        if (step || route === "POST applications/next") {
           if (!canBrowse) throw new Problem("Open UpNext locally to use the live browser.", 403);
-          limit(id + route, 12);
-          const result = await enqueue({
+          limit(id + route, 90);
+          const result = await (step || advance)({
             store,
             agent,
             hosted,
@@ -251,7 +257,10 @@ export function createApi({
             throw new Problem("Unknown form request.", 404);
           if (action === "start" && typeof body.jobId === "string") {
             const task = store.task(id, body.jobId);
-            if (task?.status === "running" && Date.now() - task.updated < 180000)
+            if (
+              task?.status === "queued" ||
+              (task?.status === "running" && Date.now() - task.updated < 180000)
+            )
               throw new Problem("UpNext is still working on this form. Check Notifications.", 409);
             if (
               task?.session === selector &&
@@ -323,6 +332,7 @@ export function createApi({
         if (route === "POST assist") return send(await assist(body));
         throw new Problem("Unknown request.", 404);
       } catch (e) {
+        if (e.retry && hosted) throw e;
         const status = e.status || 500;
         if (!res.headersSent) res.statusCode = status;
         send({

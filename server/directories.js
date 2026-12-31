@@ -34,27 +34,42 @@ export function directoryLink(url) {
 }
 
 // Bounded pages. A failed later page does not silently discard the first
-// page or present a capped response as the complete feed.
-async function pages(fetchPage, limit) {
+// page or present a capped response as the complete feed. Only a failure is
+// worth another try soon, so it is reported apart from a cap.
+async function pages(fetchPage, limit, workers = 2) {
   const first = await fetchPage(1);
   const jobs = [...first.rows];
   const count = Math.min(first.pages, limit);
-  let partial = first.pages > limit;
+  const partial = first.pages > limit;
+  let broken = false;
   let index = 2;
   async function run() {
     while (index <= count) {
       const n = index++;
       try {
         const page = await fetchPage(n);
-        if (page.empty) partial = true;
+        if (page.empty) broken = true;
         jobs.push(...page.rows);
       } catch {
-        partial = true;
+        broken = true;
       }
     }
   }
-  await Promise.all([run(), run()]);
-  return { jobs, partial };
+  await Promise.all(Array.from({ length: workers }, run));
+  return { jobs, partial: partial || broken, broken };
+}
+// Internships are few and easily buried, so they get their own pages beside
+// the newest openings of every kind. One of the two is enough for a result.
+async function together(feeds) {
+  const done = await Promise.allSettled(feeds);
+  const ok = done.filter((d) => d.status === "fulfilled").map((d) => d.value);
+  if (!ok.length) throw done[0].reason;
+  const broken = ok.length < feeds.length || ok.some((f) => f.broken);
+  return {
+    jobs: [...new Map(ok.flatMap((f) => f.jobs).map((job) => [job.id, job])).values()],
+    partial: broken || ok.some((f) => f.partial),
+    broken,
+  };
 }
 function unstopEntry(item, section) {
   const registration = item.regnRequirements;
@@ -166,13 +181,7 @@ function himalayasEntry(item) {
 function amazonEntry(item) {
   const id = String(item.id_icims);
   const url = new URL("https://www.amazon.jobs" + item.job_path);
-  if (
-    item.country_code !== "IND" ||
-    directoryLink(url)?.id !== id ||
-    !item.description ||
-    !/\bintern(ship)?s?\b/i.test(item.title)
-  )
-    return null;
+  if (item.country_code !== "IND" || directoryLink(url)?.id !== id || !item.description) return null;
   return {
     id,
     title: item.title,
@@ -180,7 +189,7 @@ function amazonEntry(item) {
     location: { name: [item.city, item.state, "India"].filter(Boolean).join(", ") },
     absolute_url: url.href,
     first_published: iso(item.posted_date),
-    employmentType: "Internship",
+    employmentType: /\bintern(ship)?s?\b/i.test(item.title) ? "Internship" : item.job_schedule_type,
     content: [item.description, item.basic_qualifications, item.preferred_qualifications]
       .filter(Boolean)
       .join("<br>"),
@@ -220,9 +229,9 @@ export async function readDirectory(key, request) {
     }, 14);
   }
   if (vendor === "himalayas") {
-    return pages(async (n) => {
+    const feed = (type) => async (n) => {
       const data = await request(
-        remote + "/search?country=IN&employment_type=Intern&sort=recent&exclude_worldwide=true&page=" + n,
+        remote + "/search?country=IN" + type + "&sort=recent&exclude_worldwide=true&page=" + n,
       );
       if (!Array.isArray(data?.jobs) || !Number.isSafeInteger(data.totalCount) || !(data.limit > 0))
         throw Error("Himalayas page missing");
@@ -231,14 +240,26 @@ export async function readDirectory(key, request) {
         pages: Math.ceil(data.totalCount / data.limit),
         empty: !data.jobs.length,
       };
-    }, 12);
+    };
+    return together([pages(feed("&employment_type=Intern"), 12), pages(feed(""), 40, 4)]);
   }
   if (key === "amazon:india") {
-    const data = await request(
-      amazon + "base_query=intern&normalized_country_code%5B%5D=IND&result_limit=100",
-    );
-    if (!Array.isArray(data?.jobs) || data.error) throw Error("Amazon page missing");
-    return { jobs: parseRows(data.jobs, amazonEntry), partial: data.hits > data.jobs.length };
+    const feed = (words) => async (n) => {
+      const data = await request(
+        amazon +
+          "base_query=" +
+          words +
+          "&normalized_country_code%5B%5D=IND&sort=recent&result_limit=100&offset=" +
+          (n - 1) * 100,
+      );
+      if (!Array.isArray(data?.jobs) || data.error) throw Error("Amazon page missing");
+      return {
+        rows: parseRows(data.jobs, amazonEntry),
+        pages: Math.ceil((data.hits || data.jobs.length) / 100),
+        empty: !data.jobs.length,
+      };
+    };
+    return together([pages(feed("intern"), 1), pages(feed(""), 10, 4)]);
   }
   throw Error("Unknown provider");
 }

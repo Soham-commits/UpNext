@@ -1,4 +1,5 @@
-import { RunningApplications } from "./swipe-mode.jsx";
+import { portalTarget } from "./portal.js";
+import { RunningApplications } from "./takeover.jsx";
 import { hosted } from "./environment.js";
 import { useState, useEffect } from "preact/hooks";
 import { asFeed, browseJobs } from "./browse.js";
@@ -418,14 +419,15 @@ export function Tracker() {
   );
 }
 export function Notifications() {
-  const { data, save, go, saving, user, openJob } = useApp();
+  const { data, save, go, saving, user, openJob, open } = useApp();
   const [filter, set] = useState("All");
   const list = inbox(data, user.tasks);
   const visit = (id, to) => {
     const n = list.find((n) => n.id === id);
     const job = n?.job && data.tracks.find((t) => t.job.id === n.job)?.job;
-    if (job && n.manual && user.tasks?.some((t) => t.job === n.job && t.status === "needs"))
-      openJob(job, true);
+    const paused = job && n.manual && user.tasks?.some((t) => t.job === n.job && t.status === "needs");
+    if (paused && portalTarget(job)) open({ kind: "takeover", job: job.id });
+    else if (paused) openJob(job, true);
     else go(to);
   };
   const future = reminders(data.tracks).filter((t) => t.reminder > dateKey());
@@ -488,7 +490,7 @@ export function Notifications() {
                 </div>
               ))}
             </div>
-          ) : user.tasks?.some((t) => t.status === "running") ? null : (
+          ) : user.tasks?.some((t) => ["running", "queued"].includes(t.status)) ? null : (
             <Empty
               title={filter === "Unread" ? "You’re all caught up" : "No notifications yet"}
               icon={Bell}

@@ -86,6 +86,8 @@ async function launchBrowser(headless) {
   throw new Problem("Install Chrome or Edge to see the live form here, or use the employer link.", 503);
 }
 
+// Dialling codes sit beside a country's name.
+const withoutCode = (text) => text.replace(/\s*\(?\+\d[\d\s-]*\)?\s*$/, "");
 export async function openPortal(targetUrl, options = {}) {
   const target = new URL(targetUrl);
   const headless =
@@ -281,8 +283,7 @@ export async function openPortal(targetUrl, options = {}) {
         await page.waitForTimeout(250);
         const options = (await menu.allInnerTexts()).map((text) => ({
           text,
-          // Dialling codes sit beside a country's name.
-          name: normalized(text.replace(/\s*\(?\+\d[\d\s-]*\)?\s*$/, "")),
+          name: normalized(withoutCode(text)),
         }));
         const exact = options.filter((o) => o.name === normalized(answer));
         const near = options.filter(
@@ -304,9 +305,7 @@ export async function openPortal(targetUrl, options = {}) {
       }
       await page.waitForTimeout(150);
       const shown = await handle.evaluate((el) =>
-        (
-          el.closest('[class*="control"]')?.querySelector('[class*="single-value"]')?.innerText || el.value
-        )
+        (el.closest('[class*="control"]')?.querySelector('[class*="single-value"]')?.innerText || el.value)
           .replace(/\s+/g, " ")
           .trim(),
       );
@@ -314,6 +313,28 @@ export async function openPortal(targetUrl, options = {}) {
       if (!chosen || !(normalized(label).includes(chosen) || chosen.startsWith(normalized(label))))
         throw new Problem("The portal didn’t retain that value. Check the form before retrying.", 409);
       return shown;
+    }
+    // Read a menu's choices so they can be offered outside the live form. A
+    // search-as-you-type menu shows none until someone types.
+    async function choices(field) {
+      await focus(field);
+      const input = locate(field);
+      const menu = page.locator("[role=option]:visible");
+      try {
+        await input.click();
+        for (let i = 0; i < 6; i++) {
+          await page.waitForTimeout(150);
+          const found = (await menu.allInnerTexts())
+            .map((s) => withoutCode(s).replace(/\s+/g, " ").trim())
+            .filter(Boolean);
+          if (found.length) return found.length > 300 ? [] : [...new Set(found)];
+        }
+        return [];
+      } catch {
+        return [];
+      } finally {
+        await page.keyboard.press("Escape").catch(() => {});
+      }
     }
     const button = () => page.getByRole("button", { name: /^submit (?:my |your )?application$/i });
     async function review() {
@@ -336,6 +357,7 @@ export async function openPortal(targetUrl, options = {}) {
       screenshot,
       focus,
       write,
+      choices,
       review,
       isClosed: () => !browser.isConnected() || page.isClosed(),
       desktop: headless ? "" : label,

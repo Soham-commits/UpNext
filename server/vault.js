@@ -42,7 +42,10 @@ const blobAdapter = {
   },
 };
 const valid = (name) => /^[a-f0-9]{32}$/.test(name);
-const conflict = () => new Problem("Your workspace changed. Reload before continuing.", 409);
+// Another request saved first and nothing from this one was kept, so the same
+// request can safely run again on the newer copy.
+const conflict = () =>
+  Object.assign(new Problem("Your workspace changed. Reload before continuing.", 409), { retry: true });
 
 export function accountVault(secret, storage = blobAdapter) {
   if (!/^[0-9a-f]{64}$/i.test(secret || "")) throw Error("Set a private UpNext vault key.");

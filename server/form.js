@@ -74,6 +74,7 @@ export const reusable = (field) => {
   );
 };
 
+export const questionKey = (field) => normalized(field.question || field.label);
 export function suggestion(field, profile) {
   const asked = (field.question || field.label).replace(
     /\((?:strongly )?(?:preferred|required|optional)\)/gi,
@@ -81,6 +82,23 @@ export function suggestion(field, profile) {
   );
   const label = normalized(asked);
   if (!label || reserved.test(label)) return;
+  // An answer given for this very form outranks the profile, and may settle
+  // questions a saved answer never can.
+  const key = questionKey(field);
+  const told = profile.given?.filter((a) => a.key === key);
+  if (told?.length === 1) {
+    const { answer } = told[0];
+    const source = "Your answer";
+    if (field.type === "checkbox") {
+      const on = Array.isArray(answer)
+        ? answer.some((a) => normalized(a) === normalized(field.option))
+        : answer === true;
+      return on ? { source, value: true, text: field.option || "Accept" } : undefined;
+    }
+    if (typeof answer !== "string" || !trim(answer) || field.type === "file") return;
+    const found = picks.includes(field.type) ? pick(field, answer) : { value: trim(answer) };
+    return found && { source, ...found };
+  }
   if (field.type === "checkbox")
     return profile.terms && field.required && terms.test(normalized(field.label))
       ? { source: "Accepted terms", value: true, text: "Accept" }
@@ -102,21 +120,22 @@ export function suggestion(field, profile) {
     return found && { source: city ? "Profile" : "Approved answer", ...found };
   }
   if (choice.test(label) || !["text", "tel", "email", "url", "textarea"].includes(field.type)) return;
-  const key = contacts.get(label);
+  const contact = contacts.get(label);
   let value;
-  if (key) {
+  if (contact) {
     if (
-      (field.type === "email" && key !== "email") ||
-      (field.type === "tel" && key !== "phone") ||
-      (field.type === "url" && !["website", "github", "linkedin"].includes(key))
+      (field.type === "email" && contact !== "email") ||
+      (field.type === "tel" && contact !== "phone") ||
+      (field.type === "url" && !["website", "github", "linkedin"].includes(contact))
     )
       return;
     const name = trim(profile.name).split(/\s+/);
-    if (key === "first" || key === "last") {
-      if (name.length === 2) value = name[key === "first" ? 0 : 1];
-    } else value = profile[key];
-    if (key === "github" && /^[a-z\d-]{1,39}$/i.test(value || "")) value = "https://github.com/" + value;
-    if (["github", "linkedin", "website"].includes(key) && value && !/^https?:\/\//i.test(value))
+    if (contact === "first" || contact === "last") {
+      if (name.length === 2) value = name[contact === "first" ? 0 : 1];
+    } else value = profile[contact];
+    if (contact === "github" && /^[a-z\d-]{1,39}$/i.test(value || ""))
+      value = "https://github.com/" + value;
+    if (["github", "linkedin", "website"].includes(contact) && value && !/^https?:\/\//i.test(value))
       value = "https://" + value;
   }
   if (!trim(value) && (field.type === "text" || field.type === "textarea")) {
@@ -124,7 +143,7 @@ export function suggestion(field, profile) {
     if (approved?.length === 1) value = approved[0].answer;
   }
   if (typeof value !== "string" || !trim(value) || value.length > (field.limit || 8000)) return;
-  return { source: key ? "Profile" : "Approved answer", value: trim(value) };
+  return { source: contact ? "Profile" : "Approved answer", value: trim(value) };
 }
 
 export const controls = "input, textarea, select";
@@ -234,7 +253,9 @@ export function inspectForm() {
         .filter(Boolean)
         .join(" ");
       const lead = (box?.innerText || "").split("\n").find((s) => /[\p{L}\p{N}]/u.test(s)) || "";
-      const options = [...(box?.querySelectorAll("input") || [])].map((o) => o.labels?.[0]?.innerText.trim());
+      const options = [...(box?.querySelectorAll("input") || [])].map((o) =>
+        o.labels?.[0]?.innerText.trim(),
+      );
       question =
         box?.querySelector("legend")?.innerText || titled || (options.includes(lead.trim()) ? "" : lead);
       label = [question, raw].filter(Boolean).join(" · ");
@@ -254,9 +275,7 @@ export function inspectForm() {
     label = label.slice(0, 300);
     const hasChoice = type === "checkbox" || type === "radio";
     // Styled menus keep the chosen option beside an empty search box.
-    const chosen = list
-      ? el.closest('[class*="control"]')?.querySelector('[class*="single-value"]')
-      : null;
+    const chosen = list ? el.closest('[class*="control"]')?.querySelector('[class*="single-value"]') : null;
     const current = hasChoice
       ? el.checked
       : file
@@ -282,6 +301,7 @@ export function inspectForm() {
             question: question.replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim(),
             option: raw.replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim(),
             group: el.name,
+            alone: el.required,
           }
         : {}),
       required,
@@ -311,15 +331,60 @@ export function identify(field) {
     .slice(0, 22);
 }
 const sameGroup = (a, b) => a.type === "radio" && !!b.group && a.group === b.group;
-// Name every required question that is still open. An optional one can wait.
-export function openQuestions(raw) {
-  const open = raw.fields.filter(
+// "Choose all that apply" needs one tick, unless each box is itself required.
+const sameList = (a, b) =>
+  a.type === "checkbox" && b.type === "checkbox" && !!b.question && a.question === b.question;
+const openFields = (raw) =>
+  raw.fields.filter(
     (f) =>
       f.required &&
       (f.current === "" || f.current === false) &&
-      !(f.type === "radio" && raw.fields.some((o) => sameGroup(o, f) && o.current)),
+      !(f.type === "radio" && raw.fields.some((o) => sameGroup(o, f) && o.current)) &&
+      !(!f.alone && raw.fields.some((o) => sameList(o, f) && o.current)),
   );
-  return [...new Set(open.map((f) => f.question || f.label))];
+// Name every required question that is still open. An optional one can wait.
+export function openQuestions(raw) {
+  return [...new Set(openFields(raw).map((f) => f.question || f.label))];
+}
+// Describe those questions so a person can answer them without the live form.
+// Identity numbers, passwords and extra files belong on the employer's site.
+export function askQuestions(raw) {
+  const list = new Map();
+  for (const f of openFields(raw)) {
+    const key = questionKey(f);
+    if (list.has(key)) continue;
+    const family = raw.fields.filter((o) => sameGroup(o, f) || sameList(o, f));
+    const choices =
+      f.type === "radio" || (f.type === "checkbox" && family.length > 1)
+        ? family.map((o) => o.option)
+        : f.options?.map((o) => o.label);
+    const type = reserved.test(key)
+      ? "site"
+      : f.type === "file"
+        ? resume.test(normalized(f.label))
+          ? "file"
+          : "site"
+        : f.type === "checkbox"
+          ? family.length > 1
+            ? "list"
+            : "check"
+          : ["radio", "select-one"].includes(f.type)
+            ? "choice"
+            : ["combobox", "textarea"].includes(f.type)
+              ? f.type
+              : "text";
+    list.set(key, {
+      key,
+      field: identify(f),
+      question: (f.question || f.label).slice(0, 300),
+      type,
+      ...(["email", "tel", "url", "number"].includes(f.type) ? { input: f.type } : {}),
+      ...(choices ? { options: choices.slice(0, 300) } : {}),
+      limit: f.limit,
+      ...(reusable(f) ? { reusable: true } : {}),
+    });
+  }
+  return [...list.values()].slice(0, 30);
 }
 export function fieldPlan(raw, profile, completed = new Map()) {
   const fields = [];

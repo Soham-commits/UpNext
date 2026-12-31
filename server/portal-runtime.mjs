@@ -75,8 +75,8 @@ async function serve() {
     if (profile) record.data.profile = profile;
     attachment = file;
     try {
-      return route === "prepare"
-        ? await agent.prepare("owner", "tab", { ...body, policy })
+      return route === "prepare" || route === "resume"
+        ? await agent[route]("owner", "tab", { ...body, policy })
         : await agent.handle("owner", "tab", route, body);
     } finally {
       attachment = undefined;

@@ -110,14 +110,26 @@ function usePortal(jobId, autoOpen) {
       if (!s.closed) busy(false);
     }
   }
+  // Hand the open page to UpNext. It stays open, so nothing here may close it.
+  async function detach() {
+    const token = s.active?.token;
+    s.sequence++;
+    if (s.reading) await s.reading;
+    s.active = null;
+    return token;
+  }
   useEffect(() => {
     s.closed = false;
     if (autoOpen) start();
-    const leave = () => stop();
+    // A paused application waits for its owner. Any other form ends here.
+    const leave = () => {
+      if (s.active?.background) s.active = null;
+      stop();
+    };
     addEventListener("pagehide", leave);
     return () => {
       s.closed = true;
-      stop();
+      leave();
       removeEventListener("pagehide", leave);
     };
   }, []);
@@ -142,6 +154,7 @@ function usePortal(jobId, autoOpen) {
     action,
     start,
     stop,
+    detach,
     error,
     refresh: () => {
       fail("");
@@ -333,21 +346,25 @@ function FormRows({ fields, manual, locked, active, skipped, toggle, edit, focus
   );
 }
 
-export function LiveApplication({ job, item, autoOpen }) {
+export function LiveApplication({ job, item, autoOpen, handBack }) {
   const { documents, save } = useApp();
   const remember = (question, answer) =>
     save((d) => ({
       ...d,
       profile: {
         ...d.profile,
-        answers: [{ id: uid(), question, answer }, ...d.profile.answers.filter((a) => a.question !== question)],
+        answers: [
+          { id: uid(), question, answer },
+          ...d.profile.answers.filter((a) => a.question !== question),
+        ],
       },
     }));
-  const { view, working, error, refresh, action, start, stop } = usePortal(job.id, autoOpen);
+  const { view, working, error, refresh, action, start, stop, detach } = usePortal(job.id, autoOpen);
   const [dialog, modal] = useState("");
   const [skipped, omit] = useState([]);
   const [filling, progress] = useState(null);
   const [note, report] = useState("");
+  const [giving, returning] = useState(false);
   const pause = useRef(false),
     panel = useRef(null);
   const fields = view?.fields || [];
@@ -355,7 +372,7 @@ export function LiveApplication({ job, item, autoOpen }) {
   const submitted = view?.phase === "submitted";
   const preparing = pending(view);
   const approved = fields.filter((f) => f.suggested && !skipped.includes(f.id));
-  const locked = working || !!filling;
+  const locked = working || !!filling || giving;
   const filled = fields.filter((f) => f.confirmed).length;
   const canEdit = fields.length > 0;
   const interactive = !!view?.image && !submitted && canEdit;
@@ -406,6 +423,15 @@ export function LiveApplication({ job, item, autoOpen }) {
     const result = await action("review");
     if (result?.review) modal("submit");
   }
+  // Give the page back to auto apply, which checks it and carries on.
+  const giveBack = async () => {
+    returning(true);
+    const token = await detach();
+    if (!(await handBack(token))) {
+      returning(false);
+      start();
+    }
+  };
   const retry = () => {
     omit([]);
     report("");
@@ -458,8 +484,8 @@ export function LiveApplication({ job, item, autoOpen }) {
               Open live form
             </Button>
           ) : native ? (
-            <Button onClick={() => action("return")} busy={working}>
-              Return control
+            <Button onClick={handBack ? giveBack : () => action("return")} busy={working || giving}>
+              {handBack ? "Give control back" : "Return control"}
             </Button>
           ) : preparing ? null : view.blocked ? (
             handoff || (
@@ -503,7 +529,9 @@ export function LiveApplication({ job, item, autoOpen }) {
             ? hosted
               ? "Some controls need the employer’s site. Check all fields before submitting."
               : "Some controls need the employer’s browser window. Check them before submitting."
-            : "Choose a field to edit it here. Review the employer’s form before submitting."
+            : handBack
+              ? "Answer what’s missing, then give control back. UpNext will finish."
+              : "Choose a field to edit it here. Review the employer’s form before submitting."
         : filling
           ? filling.name
           : note ||
@@ -521,12 +549,14 @@ export function LiveApplication({ job, item, autoOpen }) {
             </span>
             <div class="agent-actions">
               <IconButton icon={RefreshCw} label="Check live form" disabled={locked} onClick={refresh} />
-              <IconButton
-                icon={X}
-                label="Close live form"
-                disabled={locked}
-                onClick={() => (filled || manual ? modal("close") : stop())}
-              />
+              {!handBack && (
+                <IconButton
+                  icon={X}
+                  label="Close live form"
+                  disabled={locked}
+                  onClick={() => (filled || manual ? modal("close") : stop())}
+                />
+              )}
             </div>
           </div>
           <div role="status">
@@ -564,8 +594,18 @@ export function LiveApplication({ job, item, autoOpen }) {
           ) : (
             interactive && (
               <>
+                {handBack && (
+                  <Button onClick={giveBack} arrow busy={giving} disabled={locked}>
+                    Give control back
+                  </Button>
+                )}
                 {manual && view.canReview && (
-                  <Button onClick={review} arrow disabled={locked}>
+                  <Button
+                    onClick={review}
+                    arrow={!handBack}
+                    kind={handBack ? "outline" : ""}
+                    disabled={locked}
+                  >
                     Review submission
                   </Button>
                 )}
@@ -574,17 +614,19 @@ export function LiveApplication({ job, item, autoOpen }) {
                     Fill {plural(approved.length, "field")}
                   </Button>
                 )}
-                <Button
-                  icon={manual ? Check : Hand}
-                  kind={manual || approved.length ? "outline" : ""}
-                  onClick={async () => {
-                    report("");
-                    await action(manual ? "release" : "take");
-                  }}
-                  disabled={locked}
-                >
-                  {manual ? "Return control" : "Take control"}
-                </Button>
+                {!(handBack && manual) && (
+                  <Button
+                    icon={manual ? Check : Hand}
+                    kind={handBack || manual || approved.length ? "outline" : ""}
+                    onClick={async () => {
+                      report("");
+                      await action(manual ? "release" : "take");
+                    }}
+                    disabled={locked}
+                  >
+                    {manual ? "Return control" : "Take control"}
+                  </Button>
+                )}
               </>
             )
           )}

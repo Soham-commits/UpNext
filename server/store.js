@@ -45,15 +45,7 @@ function migrateWorkspaces(db) {
     if (upgrade) {
       const oldDefaults = initialPrefs.sources.slice(
         0,
-        early
-          ? 9
-          : data.prefs.boardVersion === 4
-            ? 142
-            : data.prefs.boardVersion === 3
-              ? 75
-              : data.prefs.boardVersion === 2
-                ? 60
-                : 30,
+        early ? 9 : ({ 2: 60, 3: 75, 4: 142, 5: 161 }[data.prefs.boardVersion] ?? 30),
       );
       data.prefs = { ...initialPrefs, ...data.prefs, boardVersion: initialPrefs.boardVersion };
       if (data.prefs.sources.join(",") === oldDefaults.join(","))
@@ -165,6 +157,16 @@ export function openStore(
       job TEXT NOT NULL, task TEXT NOT NULL, session TEXT NOT NULL, token TEXT, status TEXT NOT NULL, message TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(owner,job));
     CREATE TABLE IF NOT EXISTS application_attempts(owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,job TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(owner,job));
     CREATE TABLE IF NOT EXISTS deliveries(owner TEXT REFERENCES workspaces(id) ON DELETE CASCADE,signature TEXT,created TEXT,status TEXT,PRIMARY KEY(owner,signature));`);
+  // A waiting application keeps what was agreed when the card was swiped. A
+  // paused one keeps the questions the employer still needs answered.
+  const columns = db.prepare("PRAGMA table_info(applications)").all();
+  for (const [name, type] of [
+    ["request", "TEXT NOT NULL DEFAULT ''"],
+    ["questions", "TEXT NOT NULL DEFAULT ''"],
+    ["created", "INTEGER NOT NULL DEFAULT 0"],
+  ])
+    if (!columns.some((c) => c.name === name))
+      db.exec(`ALTER TABLE applications ADD COLUMN ${name} ${type}`);
   migrateWorkspaces(db);
   const catalog = sharedCatalog || openCatalog(db);
   const query = (sql) => db.prepare(sql);
@@ -187,9 +189,9 @@ export function openStore(
   // included in account JSON, notifications, exports, or another tab.
   function tasks(id) {
     const rows = query(
-      "SELECT a.job,a.task,a.status,a.message,a.updated,b.created AS attempted FROM applications a LEFT JOIN application_attempts b ON a.owner=b.owner AND a.job=b.job WHERE a.owner=? ORDER BY a.updated DESC",
+      "SELECT a.job,a.task,a.status,a.message,a.updated,a.questions,b.created AS attempted FROM applications a LEFT JOIN application_attempts b ON a.owner=b.owner AND a.job=b.job WHERE a.owner=? ORDER BY a.updated DESC",
     ).all(id);
-    return rows.map(({ attempted: attempt, ...row }) => {
+    return rows.map(({ attempted: attempt, questions, ...row }) => {
       if (attempt && row.status !== "confirmed")
         return {
           ...row,
@@ -202,9 +204,16 @@ export function openStore(
           status: "needs",
           message: "Processing took too long. Check the employer’s form before continuing.",
         };
+      if (row.status === "needs" && questions) return { ...row, questions: JSON.parse(questions) };
       return row;
     });
   }
+  const signedIn = (id, session) =>
+    !!query("SELECT 1 FROM sessions WHERE owner=? AND substr(token,1,24)=? AND expires>?").get(
+      id,
+      session,
+      Date.now(),
+    );
   function attemptKeys(owner, id) {
     const entry = get(owner)?.data.tracks.find((t) => t.job.id === id)?.job;
     const keys = [id];
@@ -351,11 +360,71 @@ export function openStore(
     },
     task: (id, job) => query("SELECT * FROM applications WHERE owner=? AND job=?").get(id, job),
     tasks,
-    setTask(id, { job, task, session, token = "", status, message, updated = Date.now() }) {
+    // Leaving out the request or the place in line keeps the current one.
+    setTask(id, entry) {
+      const { job, task, session, token = "", status, message, updated = Date.now() } = entry;
+      const { request = null, created = null, questions } = entry;
       query(
-        "INSERT INTO applications VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(owner,job) DO UPDATE SET task=excluded.task, session=excluded.session, token=excluded.token, status=excluded.status, message=excluded.message, updated=excluded.updated",
-      ).run(id, job, task, session, token, status, message, updated);
+        "INSERT INTO applications(owner,job,task,session,token,status,message,updated,questions,request,created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,COALESCE(?10,''),COALESCE(?11,?8)) " +
+          "ON CONFLICT(owner,job) DO UPDATE SET task=?3, session=?4, token=?5, status=?6, message=?7, updated=?8, questions=?9, request=COALESCE(?10,request), created=COALESCE(?11,created)",
+      ).run(
+        id,
+        job,
+        task,
+        session,
+        token,
+        status,
+        message,
+        updated,
+        questions?.length ? JSON.stringify(questions) : "",
+        request && JSON.stringify(request),
+        created,
+      );
     },
+    signedIn,
+    // Start the applications that have waited longest, up to the limit. One
+    // left behind by a closed session waits for its owner instead.
+    claimWaiting(id, limit) {
+      const now = Date.now();
+      const claimed = [];
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        let free =
+          limit -
+          query(
+            "SELECT COUNT(*) AS n FROM applications WHERE owner=? AND status='running' AND updated>?",
+          ).get(id, now - 180000).n;
+        for (const row of query(
+          "SELECT * FROM applications WHERE owner=? AND status='queued' ORDER BY created,rowid",
+        ).all(id)) {
+          if (free <= 0) break;
+          const live = signedIn(id, row.session);
+          const message = live
+            ? "Checking the opening and preparing your form."
+            : "You signed out before this one started. Continue when you’re ready.";
+          query("UPDATE applications SET status=?,message=?,updated=? WHERE owner=? AND job=?").run(
+            live ? "running" : "needs",
+            message,
+            now,
+            id,
+            row.job,
+          );
+          if (!live) continue;
+          free--;
+          claimed.push(row);
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      return claimed;
+    },
+    // Browsers held open for someone. Each one costs memory, so few can wait.
+    paused: (id, except, since) =>
+      query(
+        "SELECT COUNT(*) AS n FROM applications WHERE owner=? AND job<>? AND status='needs' AND token<>'' AND updated>?",
+      ).get(id, except, since).n,
     applicationSessions: (id) =>
       query("SELECT session,token FROM applications WHERE owner=? AND token<>''").all(id),
     attempted: (id, job) => {

@@ -1,6 +1,6 @@
 # Where openings come from
 
-UpNext searches public company boards through six providers. Each result keeps the employer’s listing ID, source and original link. Cover images are illustrations. The employer supplies the posting.
+UpNext searches the boards listed in `src/app/domain.js`: company boards from six providers, plus Unstop, Himalayas and Amazon Jobs. Company boards are added once they have been checked live and had current openings in India. Each result keeps the employer’s listing ID, source and original link. Cover images are illustrations. The employer supplies the posting.
 
 | Provider | What UpNext reads | Application route |
 | --- | --- | --- |
@@ -10,6 +10,9 @@ UpNext searches public company boards through six providers. Each result keeps t
 | [Workable](https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page) | Published vacancies from each company’s public widget | Live form on supported Workable pages |
 | [SmartRecruiters](https://developers.smartrecruiters.com/reference/v1listpostings) | Pages of public postings and individual descriptions | Employer site |
 | [Recruitee](https://docs.recruitee.com/reference/offers) | Published offers with company-specific links | Live form when the published offer includes its standard application page |
+| Unstop | Live internships and jobs, up to 1,400 of each | Unstop |
+| [Himalayas](https://himalayas.app/api) | Internships and the 800 newest remote jobs open to India | Himalayas |
+| Amazon Jobs | Internships and the 1,000 newest openings in India | Amazon |
 
 ## Choose what you see
 
@@ -25,9 +28,9 @@ The progress bar counts completed board checks. UpNext removes duplicates, unlis
 
 The local SQLite cache reuses public records for up to 15 minutes. **Refresh** can recheck a board after one minute. A check may use that cache. The live browser checks the posting again before opening it. An employer can still close a job or leave an outdated post online. A public feed alone cannot establish that every listing is legitimate or still hiring.
 
-Each profile can select up to 100 boards. SmartRecruiters indexes are limited to 1,500 records per board. For description, workplace or date matching, UpNext checks up to 12 matching details per SmartRecruiters board and flags partial coverage. Open individual roles for the complete description.
+Each profile can select up to 800 boards. Requests to one provider are limited to 12 at a time. SmartRecruiters indexes are limited to 1,500 records per board. For description, workplace or date matching, UpNext checks up to 12 matching details per SmartRecruiters board and flags partial coverage. Open individual roles for the complete description.
 
-Large aggregators also receive employer feeds. [Indeed’s partner guide](https://docs.indeed.com/job-sync-xml) and [LinkedIn’s feed documentation](https://learn.microsoft.com/en-us/linkedin/talent/job-postings/xml-feeds?view=li-lts-2025-04) describe sending jobs to those services. UpNext reads the company feeds listed above. LinkedIn, Naukri and Wellfound are external search shortcuts. The app doesn’t claim access to their complete listings.
+Large aggregators also receive employer feeds. [Indeed’s partner guide](https://docs.indeed.com/job-sync-xml) and [LinkedIn’s feed documentation](https://learn.microsoft.com/en-us/linkedin/talent/job-postings/xml-feeds?view=li-lts-2025-04) describe sending jobs to those services. UpNext reads the company feeds listed above. LinkedIn, Naukri and Wellfound are external search shortcuts. LinkedIn in the source list is LinkedIn’s own careers board. Workday sites are not included, because they refuse this kind of search. The app doesn’t claim access to their complete listings.
 
 ## Apply with a live view
 
@@ -39,7 +42,8 @@ The interaction follows the [Dots browser handoff](https://help.openai.com/en/ar
 2. Check the employer and the proposed answers. Deselect anything you want to keep private. Confirm **Fill selected answers** to share those values one field at a time. You can pause. Attaching a résumé requires separate approval. The site can save an answer or file as soon as you share it.
 3. Use **Take control** to edit individual fields. For sign-in, verification or a custom question, open the same browser window when offered. Enter credentials only on the employer’s site. Use **Return control** when you are done. The in-app view pauses during this handoff.
 4. Auto apply fills menus, choices and text from your profile, **Common questions** and saved answers. It leaves optional questions blank, accepts required application and privacy terms only if you allowed that, and stops with the name of the first missing answer. It never answers demographic, contract, marketing or signature questions.
-5. Review every field and any consent terms. When UpNext can identify a single supported submit button, **Review submission** lets you inspect the form and confirm one click. Otherwise, finish directly on the portal. If a submission result is unclear, check the portal or your inbox before trying again. UpNext blocks automatic retries of a confirmed click, including after restart.
-6. Select **I’ve submitted it** only after the employer confirms receipt. The tracker never infers a successful submission from a click.
+5. Keep swiping while Auto apply works. It fills three forms at a time and queues the rest. If one gets stuck, a pop-up asks only the questions that are still open. Answer them, or open the whole form, and select **Give control back**. UpNext finishes that form and submits it once. **Later** leaves it under notifications. The hosted app starts queued forms while a tab is open.
+6. Review every field and any consent terms. When UpNext can identify a single supported submit button, **Review submission** lets you inspect the form and confirm one click. Otherwise, finish directly on the portal. If a submission result is unclear, check the portal or your inbox before trying again. UpNext blocks automatic retries of a confirmed click, including after restart.
+7. Select **I’ve submitted it** only after the employer confirms receipt. Auto apply moves a role to **Applied** only when the employer’s page shows a confirmation. The tracker never infers a successful submission from a click.
 
 Keep the application page open. Closing the form, navigating away, signing out or leaving a form idle for 15 minutes can close the temporary browser. Portal edits may be lost. A separate employer link starts a different session. Saved UpNext drafts and tracker notes stay in your profile.

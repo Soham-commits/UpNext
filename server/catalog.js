@@ -15,7 +15,7 @@ export function openCatalog(db, signingKey) {
       "CREATE TABLE IF NOT EXISTS installation(name TEXT PRIMARY KEY, value BLOB NOT NULL);",
   );
   // Invalidate normalized public rows when interpretation of a source changes.
-  if (db.prepare("INSERT OR IGNORE INTO installation VALUES('feed-format-5',?)").run(5).changes)
+  if (db.prepare("INSERT OR IGNORE INTO installation VALUES('feed-format-6',?)").run(6).changes)
     db.exec("DELETE FROM boards");
   db.prepare("INSERT OR IGNORE INTO installation VALUES('listings',?)").run(randomBytes(32));
   const secret =

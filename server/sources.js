@@ -520,6 +520,36 @@ const regionalBoards = new Set([
   "boschgroup",
   "eurofins",
   "accorhotel",
+  "aecom2",
+  "egisgroup",
+  "smithsgroup2",
+  "soprasteria1",
+  "renesaselectronics",
+  "sikaag",
+  "thenielsencompany",
+  "msxinternational",
+  "veolia",
+  "necsws",
+  "abbvie",
+  "wabtec",
+  "antonpaar1",
+  "version1",
+  "linkedin3",
+  "wise",
+  "sia",
+  "continental",
+  "seniorplc1",
+  "sgs",
+  "redbull",
+  "blend360",
+  "eversana1",
+  "beumergroup1",
+  "collabera2",
+  "nexthink",
+  "stemxpert1",
+  "keenfinity",
+  "m3usa",
+  "mirantis",
 ]);
 async function boardJobs(key, read, content) {
   const { vendor, base, slug } = config(key);
@@ -563,6 +593,7 @@ async function boardJobs(key, read, content) {
     }
   }
   if (feed.partial) jobs.partial = true;
+  if (feed.broken) jobs.broken = true;
   return jobs;
 }
 
@@ -627,11 +658,12 @@ async function cachedBoard(key, read, content, refresh, catalog) {
           catalog?.forget(other);
         }
       }
-      if (rows.partial) {
-        cache.delete(name);
-        catalog?.forget(name);
-      } else {
-        catalog?.write(name, rows, now);
+      // Retry a feed with missing pages next time. A capped one can be reused,
+      // but only here, where it is still known to be capped.
+      if (rows.broken) cache.delete(name);
+      if (rows.partial) catalog?.forget(name);
+      else catalog?.write(name, rows, now);
+      if (!rows.broken) {
         cache.set(name, { jobs: rows, fetched: now });
       }
       return rows;
@@ -645,16 +677,23 @@ async function cachedBoard(key, read, content, refresh, catalog) {
   return { jobs: await jobs, fetched: now };
 }
 
-// Keep requests bounded even for a profile with many boards selected.
-async function settleLimited(items, limit, work, report) {
+// Keep requests bounded even for a profile with many boards selected. Each
+// provider has its own lane, so one slow service never holds up the others and
+// none of them sees more than a few requests at once.
+async function settleLimited(items, limit, work, report, laneOf = () => "") {
   const all = [];
-  let cursor = 0,
-    completed = 0,
+  let completed = 0,
     failed = 0;
+  const lanes = new Map();
+  items.forEach((item, i) => {
+    const lane = laneOf(item);
+    if (!lanes.has(lane)) lanes.set(lane, []);
+    lanes.get(lane).push(i);
+  });
   report?.({ completed, failed, total: items.length });
-  async function run() {
-    while (cursor < items.length) {
-      const i = cursor++;
+  async function run(lane) {
+    while (lane.length) {
+      const i = lane.shift();
       try {
         all[i] = { value: await work(items[i]) };
       } catch {
@@ -665,7 +704,11 @@ async function settleLimited(items, limit, work, report) {
       report?.({ completed, failed, total: items.length });
     }
   }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  await Promise.all(
+    [...lanes.values()].flatMap((lane) =>
+      Array.from({ length: Math.min(limit, lane.length) }, () => run(lane)),
+    ),
+  );
   return all;
 }
 
@@ -709,7 +752,11 @@ function withoutReposts(jobs) {
 
 // The saved profile and the current query are separate predicates. Clearing
 // a search field, loading an old search or editing a URL can't widen the profile.
-export async function collectJobs(query, read = jsonAt, { prefs, catalog, report, nearby: suggest = false } = {}) {
+export async function collectJobs(
+  query,
+  read = jsonAt,
+  { prefs, catalog, report, nearby: suggest = false } = {},
+) {
   if (!query || typeof query !== "object" || Array.isArray(query))
     throw new Problem("Check your search filters.");
   const base = prefs && queryOf(prefs);
@@ -728,14 +775,13 @@ export async function collectJobs(query, read = jsonAt, { prefs, catalog, report
     shallow.every((c) => filterJob(job, c.mode && !job.mode ? { ...c, mode: "" } : c));
   const results = await settleLimited(
     sources,
-    14,
+    12,
     async (key) => {
       const vendor = config(key).vendor;
       if (criteria.some((c) => c.inApp) && (vendor === "smartrecruiters" || directory(vendor)))
         return { jobs: [], skipped: true, fetched: Date.now() };
       if (
-        (["himalayas:india", "amazon:india", "unstop:internships"].includes(key) &&
-          criteria.some((c) => c.type && c.type !== "Internship")) ||
+        (key === "unstop:internships" && criteria.some((c) => c.type && c.type !== "Internship")) ||
         (key === "unstop:jobs" && criteria.some((c) => c.type === "Internship"))
       )
         return { jobs: [], skipped: true, fetched: Date.now() };
@@ -767,6 +813,7 @@ export async function collectJobs(query, read = jsonAt, { prefs, catalog, report
       };
     },
     report,
+    (key) => config(key).vendor,
   );
   const failed = sources.filter((_, i) => results[i].failed);
   const partial = sources.filter((_, i) => results[i].value?.partial || results[i].value?.jobs?.partial);

@@ -1,5 +1,6 @@
 import { portalTarget } from "./portal.js";
 import { SwipeMode } from "./swipe-mode.jsx";
+import { ApplyingStatus } from "./takeover.jsx";
 import { useState, useRef, useEffect, useLayoutEffect } from "preact/hooks";
 import {
   ArrowUpRight,
@@ -129,6 +130,7 @@ export function DeckHeader({
           ) : (
             <>
               {count || !close ? plural(count, "opening") : "No exact matches"}
+              <ApplyingStatus />
               {close > 0 && <span>{plural(close, "close match", "close matches")}</span>}
               {criteria.start && matchingStarts != null ? (
                 <span>
@@ -309,18 +311,20 @@ function useDetails(job) {
 }
 
 export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
-  const { openJob, save, saving, track, toast, guest, data, q, mutate } = useApp();
+  const { openJob, save, track, toast, guest, data, q, mutate } = useApp();
   const [flight, hold] = useState(null);
+  // A decided card leaves at once. It returns only if the save didn't stick.
+  const [decided, decide] = useState([]);
   const busy = useRef(false),
     mounted = useRef(true);
-  const visible = flight || jobs.slice(0, 3);
+  const visible = flight || jobs.filter((j) => !decided.includes(j.id)).slice(0, 3);
   const job = visible[0];
   const background = !guest && ["fill", "submit"].includes(data.automation?.mode);
   const preview = useDetails(job);
   const full = preview.job || job;
   const needsPortal = background && !portalTarget(full);
   const details = () => openJob(full);
-  const locked = !!flight || saving;
+  const locked = !!flight;
   const { stack, handlers, reset, drag } = useSwipe(job?.id, locked, choose, details);
   useEffect(() => {
     mounted.current = true;
@@ -330,7 +334,7 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
     if (!flight) reset();
   }, [flight]);
   async function choose(choice) {
-    if (!job || busy.current || saving) return;
+    if (!job || busy.current) return;
     if (choice === "apply" && preview.expired) {
       reset();
       toast("This posting closed. Pass to see the next role.", true);
@@ -358,12 +362,23 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
         : choice === "save"
           ? track(job)
           : save((d) => passJob(d, job));
-    const [ok] = await Promise.all([update, animation?.finished.catch(() => {})]);
+    // Opening a draft needs the saved copy. Everything else saves behind the
+    // next card, in order, so swiping never waits for the network.
+    const opening = choice === "apply" && !background;
+    let saved;
+    const settled = update.then((ok) => {
+      saved = true;
+      if (mounted.current) decide((ids) => ids.filter((id) => id !== job.id));
+      return ok;
+    });
+    await animation?.finished.catch(() => {});
+    const ok = opening || guest ? await settled : true;
     if (!mounted.current) return;
+    if (!saved) decide((ids) => [...ids, job.id]);
     animation?.cancel();
     hold(null);
     busy.current = false;
-    if (ok && choice === "apply" && !background) {
+    if (ok && opening) {
       openJob(full, true);
       return;
     }

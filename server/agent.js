@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { details, Problem } from "./sources.js";
 import { openPortal } from "./portal-browser.js";
-import { fieldPlan, identify, openQuestions } from "./form.js";
+import { askQuestions, fieldPlan, identify, openQuestions } from "./form.js";
 import { matchesLocation } from "../src/app/domain.js";
 import { portalTarget } from "../src/app/portal.js";
 
@@ -50,6 +50,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     return {
       ...profile,
       terms: !!run.terms,
+      given: run.given,
       employer: job?.company,
       local: !!country && matchesLocation(job?.location, country),
     };
@@ -105,6 +106,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     revision: run.revision,
     desktop: run.browser?.desktop,
     message: run.message,
+    ...(run.background ? { background: true } : {}),
     ...(run.confirmed ? { confirmed: true } : {}),
   });
   async function snapshot(run) {
@@ -229,12 +231,57 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     assertActive(run);
     if (run.phase === "failed") throw new Problem(run.message, 409);
     if (run.phase !== "ready" || run.busy) throw checkForm();
+    return complete(run, options, authorize);
+  }
+  // Someone took control, answered what was missing and gave control back.
+  // Carry on with the same page and keep everything already on it.
+  async function resume(owner, session, options, authorize = async () => {}) {
+    const run = runs.get(options.token);
+    if (!run || run.owner !== owner || run.session !== session || run.jobId !== options.jobId)
+      throw expired();
+    // A last look at the page may still be on its way back.
+    for (let i = 0; run.busy && i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assertActive(run);
+    trackFor(owner, run.jobId);
+    if (run.attempted || store.attempted(owner, run.jobId))
+      throw checkForm("A submission was already attempted for this role. Check your email.");
+    let reviewed = options.reviewed === true;
+    if (run.phase === "native") {
+      await run.browser.handoff(false);
+      run.phase = "manual";
+      reviewed = true;
+    }
+    if (!["ready", "manual"].includes(run.phase) || run.busy) throw checkForm();
+    run.review = null;
+    run.background = true;
+    run.revision++;
+    return complete(run, { ...options, reviewed }, authorize);
+  }
+  async function complete(run, { policy, answers, reviewed }, authorize) {
     run.busy = true;
-    const needs = (message) => ({ ...state(run), message, filled: run.completed.size });
+    run.paused = false;
+    run.touched = Date.now();
+    const needs = (message, questions) => {
+      run.paused = true;
+      return {
+        ...state(run),
+        message,
+        filled: run.completed.size,
+        ...(questions?.length ? { questions } : {}),
+      };
+    };
     try {
       await authorize();
       const already = new Set();
       run.terms = policy.mode === "submit" && policy.terms === true;
+      run.given = answers;
+      if (reviewed) {
+        // The person saw the whole form before giving it back, so what is on
+        // it now is their answer.
+        const seen = await run.browser.read();
+        for (const f of fieldPlan(seen, applicant(run), run.completed))
+          if (f.filled) run.completed.set(f.id, f.current);
+      }
       const profile = applicant(run);
       for (let i = 0; i < 40; i++) {
         const raw = await run.browser.read();
@@ -279,7 +326,8 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       run.phase = "manual";
       run.revision++;
       if (raw.blocked) return needs("The employer needs you to verify your identity.");
-      if (policy.mode !== "submit") return needs("Review your answers and submit when ready.");
+      const questions = await askable(run, raw);
+      if (policy.mode !== "submit") return needs("Review your answers and submit when ready.", questions);
       // An optional question can stay blank. A required one, a choice someone
       // else made, or an unidentified control always needs a human.
       const open = openQuestions(raw);
@@ -292,9 +340,13 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
                 "”" +
                 (open.length > 1 ? " and " + (open.length - 1) + " more" : "") +
                 " to finish.",
+          questions,
         );
       if (raw.needsConsent && !run.terms)
-        return needs("Accept this employer’s terms, or allow standard terms in Auto apply settings.");
+        return needs(
+          "Accept this employer’s terms, or allow standard terms in Auto apply settings.",
+          questions,
+        );
       if (
         !raw.canReview ||
         raw.unsupported ||
@@ -324,8 +376,25 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       return needs(e instanceof Problem ? e.message : "Check the form before continuing.");
     } finally {
       run.terms = false;
+      run.given = undefined;
       run.busy = false;
     }
+  }
+  // Everything still open, asked at once so one visit is enough.
+  async function askable(run, raw) {
+    const questions = askQuestions(raw);
+    for (const q of questions.filter((q) => q.type === "combobox").slice(0, 10)) {
+      const field = raw.fields.find((f) => identify(f) === q.field);
+      const options = field && (await run.browser.choices?.(field));
+      if (options?.length) q.options = options;
+    }
+    if (raw.needsConsent && !run.terms)
+      questions.push({
+        key: "terms",
+        type: "terms",
+        question: "Accept this employer’s application and privacy terms",
+      });
+    return questions.map(({ field, ...q }) => q);
   }
   async function handle(owner, session, route, body, background = false, checked) {
     if (route === "start") {
@@ -346,7 +415,10 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
           throw checkForm("Close your other live form first.");
         drop(run);
       }
-      if (runs.size >= 3) throw new Problem("Close an unused application window first.", 429);
+      // Forms waiting for someone don't hold up the ones still being filled.
+      const working = [...runs.values()].filter((run) => !run.paused).length;
+      if (working >= 4 || runs.size >= 9)
+        throw new Problem("Close an unused application window first.", 429);
       const run = {
         token: randomUUID(),
         background,
@@ -402,6 +474,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
   return {
     handle,
     prepare,
+    resume,
     stop,
     close() {
       clearInterval(cleaner);
