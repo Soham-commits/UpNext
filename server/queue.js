@@ -11,7 +11,7 @@ const changed = () =>
 const handoff = "This employer uses its own portal. Open the posting to finish.";
 const attempted = "Submission attempted. Check the employer’s confirmation before marking this applied.";
 // A close match is shown with its reason, and only the card someone swipes is
-// sent. Routines never reach this queue.
+// sent. A routine only applies to exact matches.
 const validFor = (job, filter) =>
   filter.sources.includes(job.board) && (filterJob(job, filter) || !!nearMatch(job, filter));
 // Agreement covers the preferences, contact details and settings at that moment.
@@ -21,6 +21,15 @@ const signature = ({ prefs, profile, automation }) => {
   const { writes, ...sharing } = automation || {};
   return hash(JSON.stringify([prefs, contact, automation && sharing]));
 };
+// A routine that may apply is its own standing permission. It works with nobody
+// signed in and ends when the routine is paused, changed or deleted.
+const standing = "routine:";
+const allowed = (db, owner, session) =>
+  session.startsWith(standing)
+    ? !!db
+        .get(owner)
+        ?.data.routines.some((r) => r.enabled && r.action === "apply" && standing + r.id === session)
+    : db.signedIn(owner, session);
 const pause = (n) => new Promise((resolve) => setTimeout(resolve, 60 + n * 90 + Math.random() * 120));
 const waiting = "Waiting for its turn.";
 // Forms filled at once, and finished pages kept open for their owner. More
@@ -88,6 +97,33 @@ export async function enqueue(context) {
   });
   await launch(context);
   return store.get(owner);
+}
+
+// Put the openings a routine just found in line. The search already matched
+// them, and each is checked again on the live posting before anything is shared.
+export function enqueueFound(store, owner, routine, session = standing + routine.id) {
+  const { data, documents } = store.get(owner);
+  const policy = data.automation;
+  if (!["fill", "submit"].includes(policy?.mode)) return 0;
+  if (policy.document && !documents.some((doc) => doc.id === policy.document)) return 0;
+  let count = 0;
+  for (const { id } of routine.results || []) {
+    const job = data.tracks.find((t) => t.job.id === id && t.stage === "Preparing")?.job;
+    if (!job || !portalTarget(job) || store.task(owner, id) || store.attempted(owner, id)) continue;
+    store.setTask(owner, {
+      job: id,
+      task: randomUUID(),
+      session,
+      status: "queued",
+      message: waiting,
+      request: {
+        ...{ query: queryOf(routine.query), policy, exact: true },
+        ...{ compact: false, consent: signature(data), answers: [] },
+      },
+    });
+    count++;
+  }
+  return count;
 }
 
 // Only the questions this form asked can be answered here, and only with a
@@ -170,9 +206,9 @@ export async function advance(context) {
 
 // Start what fits and leave the rest in line. The open workspace asks again
 // whenever a place is free, and each finished form starts the next.
-async function launch(context, since = Date.now()) {
+async function launch(context, since = context.since || Date.now()) {
   const { store, owner, background } = context;
-  const rows = store.claimWaiting(owner, atOnce);
+  const rows = store.claimWaiting(owner, atOnce, (session) => allowed(store, owner, session));
   await store.persist?.();
   for (const row of rows)
     background(
@@ -184,7 +220,7 @@ async function launch(context, since = Date.now()) {
           // A hosted function has a fixed time to live, so it only starts
           // another form while there is plenty left.
           if (!context.hosted) return launch(context);
-          if (Date.now() - since > 60_000) return;
+          if (Date.now() - since > 110_000) return;
           const { vault, id } = context.hosted;
           const db = await vault.open(id);
           try {
@@ -199,7 +235,16 @@ async function launch(context, since = Date.now()) {
 
 async function processOne({ store, agent, hosted, readBoard, askModel, owner }, row) {
   const { job: jobId, task, session } = row;
-  const { query, policy, compact, consent, answers, reviewed, written = [] } = JSON.parse(row.request);
+  const {
+    query,
+    policy,
+    compact,
+    consent,
+    answers,
+    reviewed,
+    exact,
+    written = [],
+  } = JSON.parse(row.request);
   let given = answers,
     mine = written;
   async function withAccount(work) {
@@ -218,7 +263,7 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
       current = db.get(owner)?.data;
     if (
       !current ||
-      !db.signedIn(owner, session) ||
+      !allowed(db, owner, session) ||
       row?.task !== task ||
       row.status !== "running" ||
       row.session !== session ||
@@ -246,7 +291,10 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
             status = "attempted";
             message = attempted;
           }
-          if (!db.signedIn(owner, session) || signature(db.get(owner).data) !== consent) {
+          // Nobody is there to take over a page a routine opened. Its questions
+          // are kept, and answering them opens the form again.
+          if (session.startsWith(standing)) token = "";
+          if (!allowed(db, owner, session) || signature(db.get(owner).data) !== consent) {
             token = "";
             questions = undefined;
             if (status === "needs") message = changed().message;
@@ -270,10 +318,11 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
     const job = data?.tracks.find((t) => t.job.id === jobId)?.job;
     if (!job) throw changed();
     const prefs = queryOf(data.prefs);
+    const fits = exact ? (j, q) => q.sources.includes(j.board) && filterJob(j, q) : validFor;
     const current = await details(job.board, job.listingId, readBoard, { fresh: true, hint: job.url });
     if (
-      !validFor(current, prefs) ||
-      !validFor(current, query) ||
+      !fits(current, prefs) ||
+      !fits(current, query) ||
       portalTarget(current) !== portalTarget(job) ||
       current.id !== jobId ||
       current.company !== job.company ||

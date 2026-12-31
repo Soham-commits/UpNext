@@ -45,6 +45,7 @@ import {
   plural,
 } from "./domain.js";
 import { api, localDateTime } from "./client.js";
+import { hosted } from "./environment.js";
 
 const tweaks = ["Shorter", "Friendlier", "More formal", "New subject"];
 // The person says what to change. UpNext's AI changes it.
@@ -778,8 +779,18 @@ function AutoEmailSettings() {
           </CheckField>
           <p class="hint">
             Goes to people you add here, and to jobs you save or apply to from now on when the posting
-            prints a contact address. One email per person, up to 20 a day, while UpNext is open.
+            prints a contact address. One email per person.{" "}
+            {hosted
+              ? "It keeps going with the app closed."
+              : "It keeps going while UpNext runs on this computer."}
           </p>
+          <Field
+            label="Emails a day"
+            value={String(data.outreach?.daily || 20)}
+            onValue={(n) => change({ daily: Number(n) })}
+            options={["10", "20", "50", "100"].map((n) => [n, "Up to " + n])}
+            info="Gmail can flag sudden large numbers"
+          />
           <Field
             label="Résumé to attach"
             value={doc}

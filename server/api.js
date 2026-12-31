@@ -4,7 +4,16 @@ import { createIdentity, authenticate, changePassword } from "./accounts.js";
 import { hash, openStore } from "./store.js";
 import { scheduler } from "./schedule.js";
 import { details, findJobs, github, parseListing, Problem } from "./sources.js";
-import { assist, connect, deliver, disconnect, draftEmails, emailResults, write } from "./providers.js";
+import {
+  assist,
+  autoMail,
+  connect,
+  deliver,
+  disconnect,
+  draftEmails,
+  emailResults,
+  write,
+} from "./providers.js";
 import { blank } from "../src/app/domain.js";
 
 export async function bodyOf(req) {
@@ -37,7 +46,9 @@ export function createApi({
   hosted,
   store = openStore(directory),
 } = {}) {
-  const worker = scheduler(store);
+  const worker = scheduler(store, undefined, readBoard);
+  // When each person was last here. Their open page sends its own emails.
+  const seen = new Map();
   const agent = hosted?.agent?.(store) || createAgent(store, { readBoard, openBrowser });
   const requests = hosted?.limits || new Map();
   let busy = false,
@@ -52,6 +63,13 @@ export function createApi({
     try {
       for (const [id, routine] of await worker.tick())
         await emailResults(store, id, routine, makeMail).catch(() => {});
+      for (const { id } of store.owners()) {
+        if (closing) break;
+        const context = { store, agent, readBoard, askModel, background, owner: id };
+        if (store.waiting(id)) await advance(context).catch(() => {});
+        if (Date.now() - (seen.get(id) || 0) > 120_000)
+          await autoMail(store, id, { make: makeMail, models: { request: askModel } }).catch(() => {});
+      }
     } finally {
       busy = false;
       closeIfIdle();
@@ -207,6 +225,7 @@ export function createApi({
             res.setHeader("X-UpNext-Locked", "1");
             throw new Problem("The active workspace changed. Sign in again.", 409);
           }
+          seen.set(id, Date.now());
           if (route === "GET session") return send({ ...store.get(id), session: selector });
         }
         if (route === "POST board") {
@@ -338,7 +357,12 @@ export function createApi({
         }
         limit(id + route, route === "POST deliver" ? 12 : 30);
         const models = { request: askModel };
-        if (route === "POST run") return send(await worker.run(id, body.id));
+        if (route === "POST run") {
+          await worker.run(id, body.id, false, new Date(), selector);
+          if (canBrowse && store.waiting(id))
+            await advance({ store, agent, hosted, readBoard, askModel, background, owner: id });
+          return send(store.get(id));
+        }
         if (route === "POST deliver") return send(await deliver(store, id, body, makeMail));
         if (route === "POST assist") return send(await assist(store, id, body, models));
         if (route === "POST write") return send(await write(store, id, body, models));

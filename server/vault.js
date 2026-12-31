@@ -11,6 +11,7 @@ import { openCatalog } from "./catalog.js";
 import { openStore } from "./store.js";
 import { Problem } from "./sources.js";
 import { get, put as upload, del, list } from "@vercel/blob";
+import { mailDue } from "./providers.js";
 import { timetable } from "./schedule.js";
 
 const auth = () => (process.env.BLOB_READ_WRITE_TOKEN ? { token: process.env.BLOB_READ_WRITE_TOKEN } : {});
@@ -126,8 +127,15 @@ export function accountVault(secret, storage = blobAdapter) {
       }
     }
   }
-  const planOf = (store) =>
-    store.scheduled().flatMap((row) => timetable(store.get(row.id)?.data.routines || []));
+  // "wait" marks an account with an application in line or an email to send,
+  // and the earliest time to look at it.
+  const planOf = (store) => [
+    ...store.scheduled().flatMap((row) => timetable(store.get(row.id)?.data.routines || [])),
+    ...store.owners().flatMap(({ id }) => {
+      const wait = store.waiting(id) ? 0 : mailDue(store, id);
+      return wait === null ? [] : [{ wait }];
+    }),
+  ];
   const put = (accounts, id, plan) => {
     if (plan.length) accounts[id] = plan;
     else delete accounts[id];

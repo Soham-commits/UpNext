@@ -307,3 +307,97 @@ test("someone can take over the live page, finish it and hand it back", { timeou
   );
   assert.deepEqual(errors, []);
 });
+
+for (const width of [1440, 390])
+  test("a routine finds a job and applies by itself at " + width + "px", { timeout: 90000 }, async (t) => {
+    const sent = [],
+      errors = [];
+    const { server, api } = createSite({
+      directory: ":memory:",
+      clock: false,
+      readBoard: async (url) =>
+        url.includes(postings[0].id) ? postings[0] : url.includes("paytm?") ? [postings[0]] : [],
+      openBrowser: (target, opts) =>
+        openPortal(target, {
+          ...opts,
+          headless: true,
+          route: async (route) => {
+            if (route.request().url().endsWith("/sent")) {
+              sent.push(route.request().postDataJSON());
+              return route.fulfill({ body: "ok" });
+            }
+            return route.request().isNavigationRequest()
+              ? route.fulfill({ contentType: "text/html", body: html(0) })
+              : route.abort();
+          },
+        }),
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+      api.close();
+      server.close();
+    });
+    const origin = "http://127.0.0.1:" + server.address().port;
+    const browser = await chromium.launch({ channel: process.env.UPNEXT_CHROME_CHANNEL || "chrome" });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(20000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    t.after(() =>
+      output
+        ? page.screenshot({ path: join(output, "routine-last-" + width + ".png") }).catch(() => {})
+        : null,
+    );
+    const credentials = { username: "sleeper", password: "Private offline test profile" };
+    await page.request.post(origin + "/api/start", {
+      headers,
+      data: {
+        ...credentials,
+        data: {
+          prefs: { role: "", sources: ["lever:paytm"] },
+          profile: { name: "Alex Rao", email: "alex@example.test", answers: [] },
+        },
+        document: { name: "offline.txt", content: Buffer.from("Résumé").toString("base64") },
+      },
+    });
+    const modal = page.getByRole("dialog");
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    await page.goto(origin + "/app/#jobs");
+    await button("Sign in").first().click();
+    await modal.getByLabel("Username", { exact: true }).fill(credentials.username);
+    await modal.getByLabel("Passphrase", { exact: true }).fill(credentials.password);
+    await modal.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.locator(".shell:not(.guest)").waitFor();
+    await page.goto(origin + "/app/#routines");
+    await button("New routine").click();
+    await modal.getByLabel("Routine name", { exact: true }).fill("Apply every morning");
+    await modal.getByLabel("Action", { exact: true }).selectOption("apply");
+    await button("Save routine").click();
+    await modal.getByText("Turn on Auto apply first.").waitFor();
+    if (output) await page.screenshot({ path: join(output, `routine-off-${width}.png`) });
+    await button("Turn on Auto apply").click();
+    await modal.getByRole("checkbox", { name: /may share my contact details/ }).check();
+    await modal.getByRole("button", { name: "Enable auto apply", exact: true }).click();
+    // The routine keeps what was typed, and asks for its own permission.
+    assert.equal(
+      await modal.getByLabel("Routine name", { exact: true }).inputValue(),
+      "Apply every morning",
+    );
+    await button("Save routine").click();
+    await modal.getByText("Confirm that this routine may apply for you.").waitFor();
+    await modal.getByLabel("Applications each run", { exact: true }).selectOption("5");
+    await modal.getByRole("checkbox", { name: /apply to up to 5 new matches/ }).check();
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+    if (output) await page.screenshot({ path: join(output, `routine-on-${width}.png`) });
+    await button("Save routine").click();
+    await modal.waitFor({ state: "hidden" });
+    await button("Run now").click();
+    await page.getByText("1 application started", { exact: false }).first().waitFor();
+    for (let i = 0; !sent.length && i < 200; i++) await page.waitForTimeout(150);
+    await page.waitForTimeout(1500);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].email, "alex@example.test");
+    assert.equal(sent[0].resume, "offline.txt");
+    assert.deepEqual(errors, []);
+  });

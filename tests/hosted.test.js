@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { cloudApi } from "../server/cloud.js";
-import { Problem } from "../server/sources.js";
+import { collectJobs, Problem } from "../server/sources.js";
 
 // The hosted service keeps each account in one file that every request opens
 // afresh. Storage here refuses stale writes exactly as the real one does.
@@ -292,4 +292,75 @@ test("two profiles never share filters, passes, routines or connections", async 
   assert.equal(first.data.prefs.mode, "Remote");
   assert.deepEqual([second.data.prefs.role, second.data.prefs.sources], ["Chef", ["lever:cred"]]);
   assert.deepEqual([second.data.routines, second.data.passed], [[], []]);
+});
+
+test("a routine applies, and email goes out, with everyone signed out", { timeout: 60000 }, async (t) => {
+  const storage = memory(),
+    clicks = [],
+    mails = [];
+  const agentFactory = (store) => ({
+    async prepare(owner, session, { jobId }, authorize) {
+      await authorize();
+      if (jobId.endsWith(id(2)))
+        return {
+          token: "t",
+          message: "Answer one question.",
+          questions: [{ key: "why us", question: "Notice period?", type: "text" }],
+        };
+      return { token: "t-" + jobId, review: "r", revision: 1 };
+    },
+    async handle(owner, session, route, body) {
+      if (route !== "action") return null;
+      if (!store.claimApplication(owner, body.jobId)) throw new Problem("Already attempted.", 409);
+      await store.persist();
+      clicks.push(body.jobId);
+      return { confirmed: true };
+    },
+    stop: async () => {},
+    close() {},
+  });
+  const makeMail = () => ({
+    verify: async () => {},
+    sendMail: async (mail) => mails.push(mail),
+    close() {},
+  });
+  const board = async (url) => {
+    const add = (p) =>
+      p.id === id(0) ? { ...p, descriptionPlain: "Send your CV to jobs@paytm.com to apply." } : p;
+    const found = await readBoard(url);
+    return Array.isArray(found) ? found.map(add) : add(found);
+  };
+  const { service, person } = await site(t, { storage, makeMail, agentFactory, readBoard: board });
+  const search = (query) => collectJobs(query, board);
+  const setup = async (name, mode) => {
+    const one = await person(name, { role: "Analyst", sources: ["lever:paytm"] });
+    await one.call("connect", { kind: "gmail", email: name + "@gmail.com", password: "abcdefghijklmnop" });
+    const { data, version } = await one.call("session");
+    const next = {
+      ...data,
+      automation: { mode, document: "", terms: true },
+      outreach: { auto: mode === "submit", document: "", since: "2026-01-01T00:00:00Z", daily: 50 },
+      routines: [routine(name + "-apply", data.prefs, { action: "apply", max: 6 })],
+    };
+    await one.call("state", { data: next, version }, "PUT");
+    return one;
+  };
+  const eager = await setup("eager", "submit"),
+    careful = await setup("careful", "review");
+  await eager.call("logout", {});
+  const morning = new Date("2026-12-15T03:40:00Z");
+  assert.equal(await service.tick(morning, { search }), 2);
+  // Six applications, more than fit at once. One needs the person.
+  assert.equal(clicks.length, 5);
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, "jobs@paytm.com");
+  // Nothing is repeated at the next check, and nothing is left waiting.
+  await service.tick(new Date(+morning + 1_800_000), { search });
+  assert.equal(clicks.length, 5);
+  assert.equal(mails.length, 1);
+  // Without Auto apply on, the same routine only saves.
+  const { data, tasks } = await careful.call("session");
+  assert.equal(tasks.length, 0);
+  assert.ok(data.tracks.length === 6 && data.tracks.every((track) => track.stage === "Saved"));
+  assert.match(data.routines[0].note, /Turn on Auto apply/);
 });

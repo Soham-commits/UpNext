@@ -138,6 +138,12 @@ export function validState(data) {
     (typeof data.outreach?.auto !== "boolean" ||
       typeof data.outreach.document !== "string" ||
       data.outreach.document.length > 80 ||
+      (data.outreach.daily !== undefined &&
+        !(
+          Number.isInteger(data.outreach.daily) &&
+          data.outreach.daily > 0 &&
+          data.outreach.daily <= 200
+        )) ||
       Number.isNaN(Date.parse(data.outreach.since)))
   )
     throw new Problem("Choose how UpNext should email employers.");
@@ -387,6 +393,8 @@ export function openStore(
       }
       return get(id);
     },
+    owners: () => query("SELECT id FROM workspaces").all(),
+    waiting: (id) => !!query("SELECT 1 FROM applications WHERE owner=? AND status='queued'").get(id),
     scheduled: () => query("SELECT id FROM workspaces WHERE scheduled=1").all(),
     file: (id, doc) => query("SELECT * FROM documents WHERE owner=? AND id=?").get(id, doc),
     removeFile(id, doc) {
@@ -419,7 +427,7 @@ export function openStore(
     signedIn,
     // Start the applications that have waited longest, up to the limit. One
     // left behind by a closed session waits for its owner instead.
-    claimWaiting(id, limit) {
+    claimWaiting(id, limit, allowed = (session) => signedIn(id, session)) {
       const now = Date.now();
       const claimed = [];
       db.exec("BEGIN IMMEDIATE");
@@ -433,10 +441,10 @@ export function openStore(
           "SELECT * FROM applications WHERE owner=? AND status='queued' ORDER BY created,rowid",
         ).all(id)) {
           if (free <= 0) break;
-          const live = signedIn(id, row.session);
+          const live = allowed(row.session);
           const message = live
             ? "Checking the opening and preparing your form."
-            : "You signed out before this one started. Continue when you’re ready.";
+            : "This one stopped before it started, because you signed out or changed the routine. Continue when you’re ready.";
           query("UPDATE applications SET status=?,message=?,updated=? WHERE owner=? AND job=?").run(
             live ? "running" : "needs",
             message,

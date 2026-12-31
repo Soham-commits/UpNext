@@ -474,7 +474,7 @@ export function RunningApplications() {
         );
       })}
       {hosted && rows.some((r) => r.status === "queued") && (
-        <p class="hint active-note">Keep UpNext open and it works through these one after another.</p>
+        <p class="hint active-note">UpNext works through these one after another. If you close it, the rest continue within about 45 minutes.</p>
       )}
     </section>
   );

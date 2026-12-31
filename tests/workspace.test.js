@@ -184,6 +184,24 @@ test("automatic email needs permission, and writes once per address", async (t) 
   assert.equal(sent.length, 1);
 });
 
+test("a local copy sends automatic email with no page open", async () => {
+  const store = openStore(":memory:");
+  const { user } = store.start(blank({ name: "Anne" }));
+  store.connect(user.id, "gmail", { email: "alex@gmail.com", password: "abcdefghijklmnop" });
+  const contacts = [{ to: "jobs@fold.press", company: "Fold Press" }];
+  let state = store.save(user.id, { ...user.data, letters: [] }, user.version);
+  state = await draftEmails(store, user.id, { contacts, version: state.version });
+  const on = { auto: true, document: "", since: "2026-01-01T00:00:00Z", daily: 10 };
+  store.save(user.id, { ...state.data, outreach: on }, state.version);
+  const sent = [];
+  const makeMail = () => ({ sendMail: async (mail) => sent.push(mail.to), close() {} });
+  const api = createApi({ store, makeMail });
+  for (let i = 0; !store.get(user.id).data.letters.some((l) => l.sentAt) && i < 50; i++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(sent, ["jobs@fold.press"]);
+  await api.close();
+});
+
 function requestFor(api) {
   return async function request(
     path,

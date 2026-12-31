@@ -16,26 +16,41 @@ const modes = [
   ],
 ];
 
+const labelOf = (mode) =>
+  mode === "submit" ? "Auto apply on" : mode === "fill" ? "Auto fill on" : "Auto apply";
 export function SwipeMode() {
-  const { user, data, documents, save, saving, guest, dialogError } = useApp();
+  const { data, saving, guest } = useApp();
   const active = data.automation?.mode || "review";
-  const [shown, show] = useState(false),
-    [choice, set] = useState(active),
-    [doc, select] = useState(""),
-    [allowed, consent] = useState(false),
-    [terms, accept] = useState(false),
-    [writes, write] = useState(true);
+  const [shown, show] = useState(false);
   if (guest) return null;
   const on = active !== "review";
-  const begin = () => {
-    set(active);
-    consent(false);
-    accept(!!data.automation?.terms);
-    write(data.automation?.writes !== false);
-    select((documents.find((d) => d.id === data.automation?.document) || documents[0])?.id || "");
-    show(true);
-  };
-  const close = () => show(false);
+  return (
+    <>
+      <button
+        class={"swipe-mode" + (on ? " on" : "")}
+        type="button"
+        aria-label={"Swipe settings · " + labelOf(active)}
+        aria-haspopup="dialog"
+        onClick={() => show(true)}
+        disabled={saving}
+      >
+        <Zap aria-hidden="true" />
+        <span>{active === "fill" ? "Auto fill" : "Auto apply"}</span>
+        <ChevronDown aria-hidden="true" />
+      </button>
+      {shown && <SwipeSettings close={() => show(false)} />}
+    </>
+  );
+}
+export function SwipeSettings({ close, start }) {
+  const { user, data, documents, save, saving, dialogError } = useApp();
+  const [choice, set] = useState(start || data.automation?.mode || "review"),
+    [doc, select] = useState(
+      () => (documents.find((d) => d.id === data.automation?.document) || documents[0])?.id || "",
+    ),
+    [allowed, consent] = useState(false),
+    [terms, accept] = useState(!!data.automation?.terms),
+    [writes, write] = useState(data.automation?.writes !== false);
   const change = async () => {
     if (choice !== "review" && !allowed) return;
     const ok = await save((d) => ({
@@ -52,107 +67,90 @@ export function SwipeMode() {
   const answered =
     commonQuestions.filter((q) => data.profile.answers.some((a) => a.id === "common-" + q.id)).length +
     (data.profile.city ? 1 : 0);
-  const label = active === "submit" ? "Auto apply on" : active === "fill" ? "Auto fill on" : "Auto apply";
   return (
-    <>
-      <button
-        class={"swipe-mode" + (on ? " on" : "")}
-        type="button"
-        aria-label={"Swipe settings · " + label}
-        aria-haspopup="dialog"
-        onClick={begin}
-        disabled={saving}
-      >
-        <Zap aria-hidden="true" />
-        <span>{active === "fill" ? "Auto fill" : "Auto apply"}</span>
-        <ChevronDown aria-hidden="true" />
-      </button>
-      {shown && (
-        <Modal title="When I swipe right" close={close} locked={saving} className="swipe-mode-modal">
-          <div class="stack">
-            <div class="swipe-picks" role="group" aria-label="Application mode">
-              {modes.map(([value, Icon, title, body]) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={choice === value}
-                  onClick={() => {
-                    set(value);
-                    consent(false);
-                  }}
-                >
-                  <Icon />
-                  <span>
-                    <strong>{title}</strong>
-                    <small>{body}</small>
-                  </span>
-                  <i>{choice === value && <Check />}</i>
-                </button>
-              ))}
-            </div>
-            {choice !== "review" && (
-              <>
-                <Field
-                  label="Résumé to share"
-                  value={doc}
-                  onValue={(value) => {
-                    select(value);
-                    consent(false);
-                  }}
-                  options={[["", "Don’t attach a file"], ...documents.map((d) => [d.id, d.name])]}
-                />
-                {!doc && (
-                  <p class="hint">
-                    Most employers require a résumé. Without one, UpNext has to stop and ask you.
-                  </p>
-                )}
-                <a class="swipe-answers" href="#profile/answers" onClick={close}>
-                  <span>
-                    <strong>Common questions</strong>
-                    <small>
-                      {answered} of {commonQuestions.length + 1} answered. Each one saves a stop.
-                    </small>
-                  </span>
-                  <ArrowRight aria-hidden="true" />
-                </a>
-                <p class="muted swipe-disclosure">
-                  Only for the cards you choose. Keep swiping while UpNext fills the forms. If one gets
-                  stuck, it asks you, then carries on once you give control back.
-                  {hosted ? " Keep this tab open while it works." : ""}
-                </p>
-                <CheckField checked={allowed} onChange={consent}>
-                  When I swipe right or tap Apply on a card, UpNext may share my contact details, approved
-                  answers{doc ? " and selected résumé" : ""} with that employer
-                  {choice === "submit" ? " and submit a complete form without another review" : ""}.
-                </CheckField>
-                <CheckField checked={writes} onChange={write}>
-                  Write open answers for me, like “Why do you want to join us?”, using my profile
-                  {user.connections?.ai ? " and " + user.connections.ai : ""}. Facts it can’t find are still
-                  asked.
-                </CheckField>
-                {choice === "submit" && (
-                  <CheckField checked={terms} onChange={accept}>
-                    Accept the application and privacy terms an employer requires. UpNext never agrees to
-                    marketing, WhatsApp messages or contracts for me.
-                  </CheckField>
-                )}
-              </>
-            )}
-            {dialogError && (
-              <p role="alert" class="error-text">
-                {dialogError}
+    <Modal title="When I swipe right" close={close} locked={saving} className="swipe-mode-modal">
+      <div class="stack">
+        <div class="swipe-picks" role="group" aria-label="Application mode">
+          {modes.map(([value, Icon, title, body]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={choice === value}
+              onClick={() => {
+                set(value);
+                consent(false);
+              }}
+            >
+              <Icon />
+              <span>
+                <strong>{title}</strong>
+                <small>{body}</small>
+              </span>
+              <i>{choice === value && <Check />}</i>
+            </button>
+          ))}
+        </div>
+        {choice !== "review" && (
+          <>
+            <Field
+              label="Résumé to share"
+              value={doc}
+              onValue={(value) => {
+                select(value);
+                consent(false);
+              }}
+              options={[["", "Don’t attach a file"], ...documents.map((d) => [d.id, d.name])]}
+            />
+            {!doc && (
+              <p class="hint">
+                Most employers require a résumé. Without one, UpNext has to stop and ask you.
               </p>
             )}
-            <Button busy={saving} onClick={change} disabled={choice !== "review" && !allowed}>
-              {choice === "submit"
-                ? "Enable auto apply"
-                : choice === "fill"
-                  ? "Enable automatic filling"
-                  : "Review each job"}
-            </Button>
-          </div>
-        </Modal>
-      )}
-    </>
+            <a class="swipe-answers" href="#profile/answers" onClick={close}>
+              <span>
+                <strong>Common questions</strong>
+                <small>
+                  {answered} of {commonQuestions.length + 1} answered. Each one saves a stop.
+                </small>
+              </span>
+              <ArrowRight aria-hidden="true" />
+            </a>
+            <p class="muted swipe-disclosure">
+              Only for the cards you choose. Keep swiping while UpNext fills the forms. If one gets stuck,
+              it asks you, then carries on once you give control back.
+              {hosted ? " If you close the tab, the rest continue within about 45 minutes." : ""}
+            </p>
+            <CheckField checked={allowed} onChange={consent}>
+              When I swipe right or tap Apply on a card, UpNext may share my contact details, approved
+              answers{doc ? " and selected résumé" : ""} with that employer
+              {choice === "submit" ? " and submit a complete form without another review" : ""}.
+            </CheckField>
+            <CheckField checked={writes} onChange={write}>
+              Write open answers for me, like “Why do you want to join us?”, using my profile
+              {user.connections?.ai ? " and " + user.connections.ai : ""}. Facts it can’t find are still
+              asked.
+            </CheckField>
+            {choice === "submit" && (
+              <CheckField checked={terms} onChange={accept}>
+                Accept the application and privacy terms an employer requires. UpNext never agrees to
+                marketing, WhatsApp messages or contracts for me.
+              </CheckField>
+            )}
+          </>
+        )}
+        {dialogError && (
+          <p role="alert" class="error-text">
+            {dialogError}
+          </p>
+        )}
+        <Button busy={saving} onClick={change} disabled={choice !== "review" && !allowed}>
+          {choice === "submit"
+            ? "Enable auto apply"
+            : choice === "fill"
+              ? "Enable automatic filling"
+              : "Review each job"}
+        </Button>
+      </div>
+    </Modal>
   );
 }

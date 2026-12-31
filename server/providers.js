@@ -4,7 +4,15 @@ import { Problem } from "./sources.js";
 import { aiFor, checkKey } from "./ai.js";
 import { explainFit, writeEmail } from "./writer.js";
 import { hash } from "./store.js";
-import { trim, applyNotice, emailKinds, normalized, notice, plural } from "../src/app/domain.js";
+import {
+  trim,
+  applyNotice,
+  contactEmail,
+  emailKinds,
+  normalized,
+  notice,
+  plural,
+} from "../src/app/domain.js";
 
 const address = (s) => typeof s === "string" && s.length <= 254 && /^[\w.+-]+@[\w.-]+\.[\w-]+$/.test(s);
 
@@ -55,6 +63,9 @@ export async function deliver(store, id, { letterId, confirm, version, auto }, m
       doc ? hash(doc.content) : "",
     ]),
   );
+  // One automatic email per person, even if two devices try at once.
+  const claim = auto && hash("auto " + letter.to.toLowerCase() + " " + lastSentAt(data, letter.to));
+  if (claim && !store.reserve(id, claim)) throw new Problem("You’ve already written to this address.", 409);
   if (!store.reserve(id, signature))
     throw new Problem(
       "This message was sent or may still be in transit. Check your Sent folder before taking any further action.",
@@ -78,6 +89,7 @@ export async function deliver(store, id, { letterId, confirm, version, auto }, m
   } catch (e) {
     if (["EAUTH", "EENVELOPE", "EDNS"].includes(e.code) || e.responseCode >= 400) {
       store.release(id, signature);
+      if (claim) store.release(id, claim);
       throw new Problem(
         "Gmail did not accept the message. Check the recipient, or connect Gmail again.",
         422,
@@ -150,6 +162,7 @@ const lastSent = (data, to) =>
   data.letters
     .filter((l) => l.status === "Sent" && trim(l.to).toLowerCase() === trim(to).toLowerCase())
     .sort((a, b) => b.sentAt.localeCompare(a.sentAt))[0];
+const lastSentAt = (data, to) => lastSent(data, to)?.sentAt || "";
 const kinds = emailKinds.map(([kind]) => kind);
 const replies = new Set(["Follow-up", "Thank you"]);
 const dailyAuto = 20;
@@ -269,8 +282,83 @@ function allowAuto(data, letter) {
   const same = sent.filter((l) => l.to.toLowerCase() === letter.to.toLowerCase() && recently(l, 60));
   if (replies.has(letter.purpose) ? same.length > 2 : same.length)
     throw new Problem("You’ve already written to this address.", 409);
-  if (sent.filter((l) => l.auto && recently(l, 1)).length >= dailyAuto)
-    throw new Problem("That’s " + dailyAuto + " emails today. UpNext continues tomorrow.", 429);
+  const most = data.outreach.daily || dailyAuto;
+  if (sent.filter((l) => l.auto && recently(l, 1)).length >= most)
+    throw new Problem("That’s " + most + " emails today. UpNext continues tomorrow.", 429);
+}
+
+// The next thing automatic email has to do: send a written email, or write one
+// for a tracked job that prints a contact address.
+function nextEmail(data) {
+  const { auto, since } = data.outreach || {};
+  if (!auto) return null;
+  const letter = data.letters.find(
+    (l) => l.auto && l.status !== "Sent" && l.updated >= since && l.to && trim(l.subject) && trim(l.body),
+  );
+  if (letter) return { letter };
+  const wrote = new Set(data.letters.map((l) => trim(l.to).toLowerCase()));
+  const told = new Set(data.letters.map((l) => l.jobId).filter(Boolean));
+  for (const { job, stage, created } of data.tracks) {
+    if (created < since || told.has(job.id) || !["Saved", "Preparing", "Applied"].includes(stage)) continue;
+    const to = contactEmail(job);
+    if (to && !wrote.has(to)) return { job, to };
+  }
+  return null;
+}
+// When automatic email can next do something, or null if nothing is waiting.
+export function mailDue(store, id) {
+  const { data } = store.get(id) || {};
+  if (!data || !store.connection(id, "gmail") || !nextEmail(data)) return null;
+  const most = data.outreach.daily || dailyAuto;
+  const today = data.letters
+    .filter((l) => l.status === "Sent" && l.auto && recently(l, 1))
+    .map((l) => Date.parse(l.sentAt))
+    .sort((a, b) => b - a);
+  return today.length < most ? 0 : today[most - 1] + 86_400_000;
+}
+// Works through automatic email with the app closed.
+export async function autoMail(store, id, { make, models, until = Date.now() + 60_000, gap = 5000 } = {}) {
+  let sent = 0;
+  while (Date.now() < until && mailDue(store, id) === 0) {
+    const { data } = store.get(id);
+    const { letter, job, to } = nextEmail(data);
+    if (job) {
+      const doc = store.get(id).documents.find((d) => d.id === data.outreach.document);
+      const { subject, body, written } = await writeEmail({
+        job: { ...job, hasResume: !!doc },
+        ...{ profile: data.profile, purpose: "Application", to, ai: aiFor(store, id), options: models },
+      });
+      const now = store.get(id);
+      const next = nextEmail(now.data);
+      if (next?.job?.id !== job.id) continue;
+      const draft = {
+        ...{ id: randomUUID(), auto: true, status: "Draft", purpose: "Application", to },
+        ...{ company: job.company, title: job.title, jobId: job.id, subject, body },
+        ...(written ? { written } : {}),
+        ...{ doc: doc?.id || "", docName: doc?.name || "", updated: new Date().toISOString() },
+      };
+      store.save(id, { ...now.data, letters: [draft, ...now.data.letters] }, now.version);
+      continue;
+    }
+    if (sent) await new Promise((resolve) => setTimeout(resolve, gap));
+    try {
+      const { version } = store.get(id);
+      await deliver(store, id, { letterId: letter.id, confirm: true, auto: true, version }, make);
+      await store.persist?.();
+      sent++;
+    } catch (error) {
+      // A save from another device wins. An email that can't go out turns back
+      // into a draft with the reason on it.
+      if (error.retry) throw error;
+      const now = store.get(id);
+      const problem = error instanceof Problem ? error.message : "Couldn’t send this email.";
+      const letters = now.data.letters.map((l) =>
+        l.id === letter.id && l.status !== "Sent" ? { ...l, auto: false, problem } : l,
+      );
+      store.save(id, { ...now.data, letters }, now.version);
+    }
+  }
+  return sent;
 }
 
 export async function write(store, id, { job, purpose, doc, to, note, current }, options) {

@@ -1,4 +1,6 @@
 import { collectJobs, Problem, queryOf } from "./sources.js";
+import { enqueueFound } from "./queue.js";
+import { portalTarget } from "../src/app/portal.js";
 import {
   makeTrack,
   sameJob,
@@ -41,7 +43,7 @@ export function validateRoutine(r) {
     !/^[-a-z0-9]{8,60}$/i.test(r.id) ||
     !/^([01]\d|2[0-3]):[0-5]\d$/.test(r.time) ||
     !["Daily", "Weekdays", "Weekly"].includes(r.frequency) ||
-    !["search", "save", "prepare"].includes(r.action) ||
+    !["search", "save", "prepare", "apply"].includes(r.action) ||
     !r.zone ||
     typeof r.zone !== "string" ||
     !["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].includes(r.weekday) ||
@@ -53,7 +55,10 @@ export function validateRoutine(r) {
   } catch {
     throw new Problem("Choose a valid time zone.");
   }
-  if (r.email !== undefined && typeof r.email !== "boolean")
+  if (
+    (r.email !== undefined && typeof r.email !== "boolean") ||
+    (r.max !== undefined && !(Number.isInteger(r.max) && r.max > 0 && r.max <= 50))
+  )
     throw new Problem("Check the routine’s schedule.");
   queryOf(r.query);
 }
@@ -81,7 +86,7 @@ export async function runSearch(r, search = collectJobs, passed = [], tracks = [
     const hidden = new Set(passed);
     const trackedLinks = new Set(),
       trackedKeys = new Set();
-    const automate = r.action === "save" || r.action === "prepare";
+    const automate = r.action !== "search";
     if (automate) {
       for (const { job } of tracks) {
         hidden.add(job.id);
@@ -101,8 +106,12 @@ export async function runSearch(r, search = collectJobs, passed = [], tracks = [
         return false;
       return true;
     });
+    // Fill the run with openings UpNext can apply to before any others.
+    if (r.action === "apply") available.sort((a, b) => !!portalTarget(b) - !!portalTarget(a));
     return {
-      jobs: available.slice(0, 10).map((job) => ({ ...job, description: job.description?.slice(0, 650) })),
+      jobs: available
+        .slice(0, r.max || 10)
+        .map((job) => ({ ...job, description: job.description?.slice(0, 650) })),
       total: available.length,
       failed,
     };
@@ -123,10 +132,14 @@ export function applyRun(data, id, result, now = new Date(), scheduled = true) {
   const hidden = new Set(data.passed);
   const jobs = result.jobs.filter((job) => !hidden.has(job.id));
   const added = [];
+  const applies = r.action === "apply" && ["fill", "submit"].includes(data.automation?.mode);
+  let started = 0;
   if (r.action !== "search")
     for (const job of jobs) {
       if (data.tracks.some((t) => sameJob(t.job, job))) continue;
-      const t = makeTrack(job, r.action === "prepare" ? "Preparing" : "Saved", stamp);
+      const starts = applies && !!portalTarget(job);
+      if (starts) started++;
+      const t = makeTrack(job, starts || r.action === "prepare" ? "Preparing" : "Saved", stamp);
       if (r.action === "prepare") t.draft = applicationText(job, data.profile);
       added.push(t);
     }
@@ -134,9 +147,11 @@ export function applyRun(data, id, result, now = new Date(), scheduled = true) {
     error ||
     [
       plural(total - (result.jobs.length - jobs.length), "match", "matches"),
-      r.action !== "search"
-        ? plural(added.length, "new " + (r.action === "prepare" ? "draft" : "save"))
+      started ? plural(started, "application") + " started" : "",
+      r.action !== "search" && (added.length > started || !started)
+        ? plural(added.length - started, "new " + (r.action === "prepare" ? "draft" : "save"))
         : "",
+      r.action === "apply" && !applies ? "Turn on Auto apply to start applications" : "",
       failed.length ? failed.join(", ") + " unavailable" : "",
     ]
       .filter(Boolean)
@@ -152,9 +167,9 @@ export function applyRun(data, id, result, now = new Date(), scheduled = true) {
     notice(error ? "Routine needs attention" : r.name, note, "routines", stamp),
   );
 }
-export function scheduler(store, search) {
+export function scheduler(store, search, readBoard) {
   const running = new Set();
-  async function run(id, routineId, scheduled = false, now = new Date()) {
+  async function run(id, routineId, scheduled = false, now = new Date(), session) {
     const user = store.get(id),
       r = user?.data.routines.find((r) => r.id === routineId);
     if (!r) throw new Problem("Routine not found.", 404);
@@ -165,7 +180,7 @@ export function scheduler(store, search) {
     try {
       const scoped =
         search ||
-        ((query) => collectJobs(query, undefined, { prefs: user.data.prefs, catalog: store.catalog }));
+        ((query) => collectJobs(query, readBoard, { prefs: user.data.prefs, catalog: store.catalog }));
       const result = await runSearch(r, scoped, user.data.passed, user.data.tracks);
       // Refetch to retain work done in a second tab while the search ran.
       const fresh = store.get(id);
@@ -176,7 +191,15 @@ export function scheduler(store, search) {
         JSON.stringify(fresh.data.prefs) !== JSON.stringify(user.data.prefs)
       )
         throw new Problem("The routine changed. Run the updated search.", 409);
-      return store.save(id, applyRun(fresh.data, r.id, result, now, scheduled), fresh.version);
+      const saved = store.save(id, applyRun(fresh.data, r.id, result, now, scheduled), fresh.version);
+      if (r.action !== "apply") return saved;
+      enqueueFound(
+        store,
+        id,
+        saved.data.routines.find((v) => v.id === r.id),
+        session,
+      );
+      return store.get(id);
     } finally {
       running.delete(key);
     }

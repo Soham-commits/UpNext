@@ -304,7 +304,7 @@ const guide = [
     "routines",
     "new-routine",
     "Let a search repeat",
-    "Choose when to run and whether to save matches or prepare drafts. See results in Notifications. Nothing is sent automatically.",
+    "Choose when to run and whether to save matches, prepare drafts or apply for you. See results in Notifications.",
   ],
 ];
 export function Tour({ tour, move, finish }) {

@@ -1,6 +1,7 @@
 import { portalTarget } from "./portal.js";
 import { RunningApplications } from "./takeover.jsx";
 import { hosted } from "./environment.js";
+import { SwipeSettings } from "./swipe-mode.jsx";
 import { useState, useEffect } from "preact/hooks";
 import { asFeed, browseJobs } from "./browse.js";
 import { RolePoster } from "./artwork.jsx";
@@ -45,7 +46,18 @@ import {
   ErrorText,
 } from "./parts.jsx";
 import { api, localDateTime, timeLabel } from "./client.js";
-import { followUps, stages, dateKey, dateText, searchLabel, plural, trim, uid, inbox, reminders } from "./domain.js";
+import {
+  followUps,
+  stages,
+  dateKey,
+  dateText,
+  searchLabel,
+  plural,
+  trim,
+  uid,
+  inbox,
+  reminders,
+} from "./domain.js";
 import { JobList, Cover } from "./jobs.jsx";
 import { Stage } from "./opportunity.jsx";
 
@@ -548,10 +560,15 @@ const taskLabels = {
   search: "Find jobs",
   save: "Find and save matches",
   prepare: "Find matches and prepare drafts",
+  apply: "Find matches and apply for me",
 };
 function RoutineForm({ item, close }) {
   const { data, save, saving, user } = useApp();
   const gmail = user.connections?.gmail;
+  const mode = data.automation?.mode;
+  const ready = ["fill", "submit"].includes(mode);
+  const [setup, showSetup] = useState(false),
+    [allowed, allow] = useState(item?.action === "apply");
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const limitBoards = (query) => ({
     ...query,
@@ -577,6 +594,8 @@ function RoutineForm({ item, close }) {
   async function submit(e) {
     e.preventDefault();
     if (!form.query.sources.length) return error("Select at least one company board.");
+    if (form.action === "apply" && !ready) return error("Turn on Auto apply first.");
+    if (form.action === "apply" && !allowed) return error("Confirm that this routine may apply for you.");
     const updated = {
       ...form,
       name: trim(form.name) || searchLabel(form.query),
@@ -597,6 +616,8 @@ function RoutineForm({ item, close }) {
     )
       close();
   }
+  const most = form.max || 10;
+  if (setup) return <SwipeSettings start="submit" close={() => showSetup(false)} />;
   return (
     <Modal title={item ? "Edit routine" : "Create a routine"} className="wide" close={close}>
       <form class="stack" onSubmit={submit}>
@@ -618,6 +639,36 @@ function RoutineForm({ item, close }) {
           {...bind("zone")}
         />
         <Field label="Action" options={Object.entries(taskLabels)} {...bind("action")} />
+        <Field
+          label={form.action === "apply" ? "Applications each run" : "Jobs each run"}
+          value={String(most)}
+          onValue={(v) => set({ ...form, max: Number(v) })}
+          options={["5", "10", "25", "50"].map((n) => [n, "Up to " + n])}
+        />
+        {form.action === "apply" &&
+          (ready ? (
+            <CheckField
+              checked={allowed}
+              onChange={(value) => {
+                allow(value);
+                error("");
+              }}
+            >
+              UpNext may apply to up to {most} new matches each run without showing me first. It shares my
+              contact details, approved answers and the résumé chosen in Auto apply
+              {mode === "submit" ? ", and submits complete forms" : ". It fills each form and I submit it"}.
+            </CheckField>
+          ) : (
+            <div class="split setup-step">
+              <p>
+                <strong>Auto apply is off</strong>
+                <small>Choose the résumé and what UpNext may share.</small>
+              </p>
+              <Button kind="outline sm" onClick={() => showSetup(true)}>
+                Turn on Auto apply
+              </Button>
+            </div>
+          ))}
         {data.searches.length > 0 && (
           <Field
             label="Use a saved search"
@@ -651,9 +702,10 @@ function RoutineForm({ item, close }) {
         </details>
         <p class="hint">
           {form.action === "search"
-            ? "Each run keeps up to 10 results."
-            : "Each run picks up to 10 new roles. It skips tracked jobs, passes and any stated graduation year that rules you out."}{" "}
-          Nothing is sent to employers.
+            ? "Nothing is sent to employers."
+            : form.action === "apply"
+              ? "Skips tracked jobs, passes and any stated graduation year that rules you out. Jobs on sites UpNext can’t fill are saved. If a form needs a login, a CAPTCHA or an answer it doesn’t have, you get a notification."
+              : "Skips tracked jobs, passes and any stated graduation year that rules you out. Nothing is sent to employers."}
         </p>
         <CheckField checked={form.enabled} onChange={(enabled) => set({ ...form, enabled })}>
           Run automatically
@@ -764,8 +816,8 @@ export function Routines() {
                 </Button>
               }
             >
-              Choose your job filters, a time and what to prepare. Change or pause a routine whenever you
-              like.
+              Choose your job filters, a time and what to do with the matches: save, draft or apply. Change
+              or pause a routine whenever you like.
             </Empty>
           )}
         </div>

@@ -8,12 +8,12 @@
   ],
   "functions": {
     "api/index.mjs": {
-      "maxDuration": 240,
+      "maxDuration": 300,
       "includeFiles": "{server/*.js,server/*.mjs,src/app/domain.js,src/app/portal.js}"
     },
     "api/routines.mjs": {
-      "maxDuration": 240,
-      "includeFiles": "{server/*.js,src/app/domain.js,src/app/portal.js}",
+      "maxDuration": 300,
+      "includeFiles": "{server/*.js,server/*.mjs,src/app/domain.js,src/app/portal.js}",
       "experimentalTriggers": [
         {
           "type": "schedule/v1beta"

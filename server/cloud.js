@@ -3,7 +3,8 @@ import { createApi, bodyOf } from "./api.js";
 import { Problem } from "./sources.js";
 import { accountVault } from "./vault.js";
 import { due, scheduler } from "./schedule.js";
-import { emailResults } from "./providers.js";
+import { autoMail, emailResults } from "./providers.js";
+import { advance } from "./queue.js";
 
 // Requests that only change this account's file. When two arrive together the
 // second reads the saved copy and runs again, so quick swipes never collide.
@@ -18,9 +19,18 @@ const repeatable = new Set([
 ]);
 // Keep the public job cache and request limits warm. A request owns the only
 // handle to its temporary private database. Never cache a logged-in response.
-export function cloudApi({ secret, storage, readBoard, background, agentFactory, makeMail } = {}) {
+export function cloudApi({
+  secret,
+  storage,
+  readBoard,
+  background,
+  agentFactory,
+  makeMail,
+  askModel,
+} = {}) {
   const vault = accountVault(secret, storage);
   const limits = new Map();
+  const browserFor = agentFactory || ((db) => cloudBrowser(db, { secret, readBoard }));
   async function handle(req, res) {
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -33,13 +43,14 @@ export function cloudApi({ secret, storage, readBoard, background, agentFactory,
         clock: false,
         readBoard,
         makeMail,
+        askModel,
         hosted: {
           vault,
           id,
           address: remote,
           limits,
           background: background || (() => {}),
-          agent: agentFactory || ((db) => cloudBrowser(db, { secret, readBoard })),
+          agent: browserFor,
         },
       });
       // Stream only anonymous progress counts. Buffer the final response
@@ -129,13 +140,21 @@ export function cloudApi({ secret, storage, readBoard, background, agentFactory,
       await release();
     }
   }
-  // Runs every routine that is due, for every account. Nobody needs the app
-  // open. An account that changed meanwhile is tried again, then left for the
-  // next check.
-  async function tick(now = new Date(), { search, budget = 200_000 } = {}) {
-    const stop = Date.now() + budget;
+  // Runs every routine that is due, for every account, then carries on with
+  // waiting applications and automatic email. Nobody needs the app open. An
+  // account that changed meanwhile is tried again, then left for the next check.
+  async function tick(now = new Date(), { search, budget = 100_000 } = {}) {
+    const since = Date.now();
+    const stop = since + budget;
+    const forms = new Set();
+    const background = (work) => {
+      const task = work.catch(() => {}).finally(() => forms.delete(task));
+      forms.add(task);
+    };
     const accounts = await vault.index();
-    const waiting = Object.entries(accounts).filter(([, plan]) => plan.some((r) => due(r, now)));
+    const waiting = Object.entries(accounts).filter(([, plan]) =>
+      plan.some((r) => ("wait" in r ? r.wait <= +now : due(r, now))),
+    );
     const checked = [];
     let count = 0;
     async function check([id, plan]) {
@@ -149,6 +168,18 @@ export function cloudApi({ secret, storage, readBoard, background, agentFactory,
           checked.push([id, JSON.stringify(plan), store.plan()]);
           for (const [owner, routine] of ran)
             await emailResults(store, owner, routine, makeMail).catch(() => {});
+          store.scheduling = false;
+          for (const { id: owner } of store.owners()) {
+            const context = { store, owner, readBoard, askModel, background, since };
+            const hosted = { vault, id, agent: browserFor };
+            // Email first: each form saves its own copy of the account.
+            const until = Math.min(stop, Date.now() + 30_000);
+            await autoMail(store, owner, { make: makeMail, models: { request: askModel }, until });
+            await store.persist();
+            // Private browsers are limited, so a busy check leaves the rest.
+            if (store.waiting(owner) && forms.size < 6)
+              await advance({ ...context, agent: browserFor(store), hosted });
+          }
           return;
         } catch (error) {
           if (!error.retry) throw error;
@@ -162,6 +193,8 @@ export function cloudApi({ secret, storage, readBoard, background, agentFactory,
         await check(waiting.shift()).catch((e) => console.warn("Routine error", e.name));
     };
     await Promise.all([line(), line(), line()]);
+    // Each finished form may start the next one in line.
+    while (forms.size) await Promise.all(forms);
     if (checked.length)
       await vault.editIndex((latest) => {
         for (const [id, before, plan] of checked) {
