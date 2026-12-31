@@ -49,9 +49,9 @@ export function SwipeMode() {
     }));
     if (ok) close();
   };
-  const answered = commonQuestions.filter((q) =>
-    data.profile.answers.some((a) => a.id === "common-" + q.id),
-  ).length;
+  const answered =
+    commonQuestions.filter((q) => data.profile.answers.some((a) => a.id === "common-" + q.id)).length +
+    (data.profile.city ? 1 : 0);
   const label = active === "submit" ? "Auto apply on" : active === "fill" ? "Auto fill on" : "Auto apply";
   return (
     <>
@@ -110,7 +110,7 @@ export function SwipeMode() {
                   <span>
                     <strong>Common questions</strong>
                     <small>
-                      {answered} of {commonQuestions.length} answered. Each one saves a stop.
+                      {answered} of {commonQuestions.length + 1} answered. Each one saves a stop.
                     </small>
                   </span>
                   <ArrowRight aria-hidden="true" />

@@ -170,9 +170,15 @@ test("work permission is only answered for the person's own country, and consent
   assert.equal(ask("What's your expected CTC?"), "8 LPA");
   assert.equal(ask("What is your expected CTC (Expected Cost to Company)?"), "8 LPA");
   assert.equal(ask("Which countries have you visited?"), undefined);
+  const common = (id, answer, question) => ask(question, { answers: [{ id: "common-" + id, answer }] });
+  assert.equal(common("start", "Immediately", "What is your earliest start date?"), "Immediately");
+  assert.equal(common("start", "Immediately", "When can you start?"), "Immediately");
+  assert.equal(common("start", "Immediately", "Graduation start date"), undefined);
+  assert.equal(common("pin", "411001", "What is your home Zip Code?"), "411001");
   const before = (question, profile) =>
     ask(question, { employer: "MongoDB", answers: [{ id: "common-former", answer: "No" }], ...profile });
   assert.equal(before("Have you ever worked at MongoDB before?"), "No");
+  assert.equal(before("Are you a current employee at MongoDB?"), "No");
   assert.equal(before("Have you ever worked at MongoDB before?", { experience: "MongoDB, 2024" }), undefined);
   assert.equal(before("Are you a current or former employee of KPMG?"), undefined);
   assert.equal(before("Have you worked with MongoDB before?"), undefined);

@@ -354,6 +354,7 @@ function Answers() {
   const list = data.profile.answers.filter((a) => !a.id?.startsWith("common-"));
   const saved = Object.fromEntries(data.profile.answers.map((a) => [a.id, a.answer]));
   const [common, edit] = useState(null);
+  const city = common?.city ?? data.profile.city ?? "";
   const shown = (id) => common?.[id] ?? saved["common-" + id] ?? "";
   async function saveCommon(e) {
     e.preventDefault();
@@ -365,6 +366,7 @@ function Answers() {
         ...d,
         profile: {
           ...d.profile,
+          city: trim(city),
           answers: [...items, ...d.profile.answers.filter((a) => !a.id?.startsWith("common-"))],
         },
       }),
@@ -396,6 +398,13 @@ function Answers() {
         </p>
         <form class="stack" onSubmit={saveCommon}>
           <div class="pair">
+            <Field
+              label="City you live in"
+              placeholder="Pune"
+              maxLength={100}
+              value={city}
+              onValue={(value) => edit({ ...common, city: value })}
+            />
             {commonQuestions.map((q) => (
               <Field
                 key={q.id}

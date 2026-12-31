@@ -725,6 +725,18 @@ export const commonQuestions = [
     test: /^(?:what is your |your )?(?:current (?:company )?|official )?notice period(?: with your current (?:employer|company))?(?: (?:in|number of) days| days)?$/,
   },
   {
+    id: "start",
+    question: "Earliest start date",
+    placeholder: "Immediately, 1 August…",
+    test: /^(?:what is your |your )?(?:earliest |expected |preferred )?(?:possible )?start date$|^(?:when|how soon) (?:can|could|would|are) you (?:be )?(?:able to |available to )?(?:start|join)(?: work(?:ing)?)?$/,
+  },
+  {
+    id: "pin",
+    question: "PIN or ZIP code",
+    placeholder: "411001",
+    test: /^(?:what is your |your )?(?:home |current )?(?:pin|zip|postal|postcode|zip postal|zip or postal|pin zip)(?: code)?$/,
+  },
+  {
     id: "years",
     question: "Total years of experience",
     placeholder: "0, 2, 10…",
@@ -746,14 +758,14 @@ export const commonQuestions = [
     id: "source",
     question: "How did you hear about this job?",
     placeholder: "Company website",
-    test: /^how did you (?:first )?(?:hear|learn|find out) about (?:us|(?:this|the) (?:job|role|position|opportunity|opening)|[a-z0-9]+)$/,
+    test: /^how did you (?:first )?(?:hear|learn|find out) about (?:us|(?:this|the) (?:job|role|position|opportunity|opening)|[a-z0-9]+)(?: select all that apply)?$/,
   },
   {
     id: "former",
     question: "Have you worked for an employer you’re applying to?",
     options: [["No", "No, unless my profile names them"]],
     employer: true,
-    test: /^(?:have you (?:ever |previously )*(?:worked|been employed) (?:at|for|by)|are you a (?:current|former|previous)(?: or (?:current|former|previous))? employee of) (?:.+)$/,
+    test: /^(?:have you (?:ever |previously )*(?:worked|been employed) (?:at|for|by)|are you a (?:current|former|previous)(?: or (?:current|former|previous))? employee (?:of|at)) (?:.+)$/,
   },
   {
     id: "authorized",
