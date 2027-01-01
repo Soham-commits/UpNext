@@ -326,3 +326,35 @@ test("Workable can receive the résumé it asks for", () => {
   assert.equal(allowed("https://workable-application-form.s3.us-east-1.amazonaws.com/"), true);
   assert.equal(allowed("https://someone-else.s3.us-east-1.amazonaws.com/"), false);
 });
+
+test("a cookie banner is declined and an answer the page drops is typed again", browser, async (t) => {
+  const extra = `<label>Graduation year *<input name="year" required></label>
+<fieldset><legend>Are any of your family members employed by Rubrik? *</legend>
+<label><input type="radio" name="family" value="1" required>I don't have any family member working here</label>
+<label><input type="radio" name="family" value="2" required>I have a family member working here</label></fieldset>
+<script>
+let drops = 2;
+document.querySelector("[name=year]").addEventListener("input", (e) => drops-- > 0 && setTimeout(() => (e.target.value = "")));
+document.body.insertAdjacentHTML("beforeend", '<div id="banner" style="position:fixed;inset:0;background:#fff8">This site uses cookies <button id="all">Accept all</button><button id="few">Agree to necessary</button></div>');
+document.querySelector("#all").onclick = () => (document.cookie = "all=1");
+document.querySelector("#few").onclick = () => document.querySelector("#banner").remove();
+</script>`;
+  const profile = {
+    ...person,
+    answers: [...answers, { id: "common-graduation", answer: "2027" }, { id: "common-relatives", answer: "No" }],
+  };
+  const { view, submit, sent } = await apply(t, { extra, profile });
+  assert.ok(view.review, view.message);
+  await submit();
+  assert.equal(sent[0].year, "2027");
+  assert.equal(sent[0].family, "1");
+});
+
+test("a covered send button is noticed before the one attempt is used", browser, async (t) => {
+  const extra = `<style>form { position: relative } #wait { position: absolute; inset: auto 0 0; height: 60px }</style>
+<script>document.addEventListener("DOMContentLoaded", () => document.querySelector("form").insertAdjacentHTML("beforeend", '<div id="wait">Please wait</div>'));</script>`;
+  const { view, sent } = await apply(t, { extra });
+  assert.equal(view.review, undefined);
+  assert.match(view.message, /covering/);
+  assert.equal(sent.length, 0);
+});

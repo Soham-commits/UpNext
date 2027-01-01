@@ -63,8 +63,8 @@ const terms =
 const picks = ["radio", "select-one", "combobox"];
 // "No, I have never worked here" is the same answer as "No".
 const affirms =
-  /^(?:yes|i (?:agree|accept|acknowledge|consent|confirm)|agree|accept|acknowledge|confirm|i have read)\b/;
-const denies = /^(?:no\b|i have never\b|never\b|i do not\b)/;
+  /^(?:yes|i have (?!not\b|never\b)|i (?:agree|accept|acknowledge|consent|confirm)|agree|accept|acknowledge|confirm|i have read)\b/;
+const denies = /^(?:no\b|i have never\b|never\b|i do(?: not|n t)\b|i don t\b|i have not\b)/;
 export function sameChoice(options, answer) {
   const wanted = normalized(answer);
   const exact = options.filter((o) => normalized(o) === wanted);

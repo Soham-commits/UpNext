@@ -218,6 +218,7 @@ export async function openPortal(targetUrl, options = {}) {
       // Form controls may exist before the employer's stylesheet and
       // description settle. Align the first field after initial layout.
       await page.waitForLoadState("load", { timeout: 2200 }).catch(() => {});
+      await uncover();
       const raw = await read();
       if (raw.blocked) return;
       const first = raw.fields.find((f) => ["text", "email", "tel"].includes(f.type));
@@ -239,6 +240,25 @@ export async function openPortal(targetUrl, options = {}) {
             await new Promise((resolve) => setTimeout(resolve, 90));
           }
         });
+    }
+    // Cookie notices sit on top of forms and swallow clicks. Say no to them.
+    async function uncover() {
+      await page
+        .evaluate(() => {
+          const no =
+            /^(?:(?:decline|reject|refuse|deny)(?: all| optional| non[- ]essential)?(?: cookies)?|(?:agree to|accept|allow|use)(?: only)? (?:strictly )?(?:necessary|essential|required)(?: only)?(?: cookies)?|(?:only )?(?:necessary|essential) (?:cookies )?only|continue without accepting)$/i;
+          for (const button of document.querySelectorAll("button,[role=button]")) {
+            if (button.closest("form") || !no.test(button.innerText.trim()) || !button.checkVisibility())
+              continue;
+            let box = button;
+            for (let i = 0; i < 6 && box.parentElement && box.parentElement !== document.body; i++)
+              box = box.parentElement;
+            if (!/cookie/i.test(box.innerText)) continue;
+            button.click();
+            return;
+          }
+        })
+        .catch(() => {});
     }
     const locate = (field) => page.locator(controls).nth(field.n);
     async function inspect(id) {
@@ -281,11 +301,20 @@ export async function openPortal(targetUrl, options = {}) {
           if (await handle.isVisible()) await handle.setChecked(value);
           else {
             const label = await handle.evaluateHandle((el) => el.labels?.[0] || el);
-            await label.click();
+            await label.click({ timeout: 1500 }).catch(() => label.evaluate((el) => el.click()));
           }
         } else {
-          await handle.fill(value);
+          // A page that is redrawing can drop what was just typed.
+          for (let i = 0; i < 4; i++) {
+            await handle.fill(value);
+            await page.waitForTimeout(i ? 150 * i : 30);
+            const now = await handle.evaluate((el) => (el.isConnected ? el.value : null));
+            if (now !== "" || !value) break;
+          }
         }
+      } catch (e) {
+        if (e.name !== "TimeoutError") throw e;
+        throw new Problem("This field couldn’t be filled. Check it in the form.", 409);
       } finally {
         await handle.dispose();
       }
@@ -399,7 +428,15 @@ export async function openPortal(targetUrl, options = {}) {
         if (await invalid.count()) await invalid.scrollIntoViewIfNeeded();
         throw new Problem("The employer still needs some answers. Check the required fields.");
       }
+      await uncover();
       await button.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      // Make sure the click will land before the one attempt is used.
+      await button.click({ trial: true, timeout: 3000 }).catch(() => {
+        throw new Problem(
+          "Something on the page is covering the send button. Close it, then continue.",
+          409,
+        );
+      });
     }
     return {
       close,
