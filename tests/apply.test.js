@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createAgent } from "../server/agent.js";
 import { allowedRequest, openPortal } from "../server/portal-browser.js";
-import { sameChoice, suggestion } from "../server/form.js";
+import { questionKey, sameChoice, suggestion } from "../server/form.js";
 import { asJob } from "../server/sources.js";
 import { blank, commonAnswer, makeTrack } from "../src/app/domain.js";
 
@@ -396,4 +396,33 @@ test("more ways employers ask the same things", () => {
   assert.equal(list("Notice period", ["Immediate Joiner", "30-45 days", "90+ days"]), "Immediate Joiner");
   assert.equal(list("Total years of experience", ["<1 Yrs", "1-3 Yrs", "3-6 Yrs", "6+ Yrs"]), "1-3 Yrs");
   assert.equal(list("Total years of experience", ["0-2", "2-4", "4+"]), undefined);
+});
+
+test("a field redrawn mid-answer gets a second try, and a Yes/No tick pair is answered", browser, async (t) => {
+  const pair = (v) => `<label><input type="checkbox" name="live" value="${v}">${v}</label>`;
+  const extra = `<div id="spot"><label>Phone *<input name="phone" required></label></div>
+<fieldset><legend>Would you relocate to Bengaluru if willing? Are you willing to relocate? *</legend>${pair("Yes")}${pair("No")}</fieldset>
+<script>
+let times = 0;
+document.querySelector("#spot").addEventListener("focusin", () => {
+  if (times++) return;
+  document.querySelector("#spot").innerHTML = '<label>Phone *<input name="phone" required></label>';
+});
+</script>`;
+  const profile = { ...person, answers: [...answers, { id: "common-relocate", answer: "Yes" }] };
+  const { view, submit, sent } = await apply(t, { extra, profile });
+  assert.ok(view.review, view.message);
+  await submit();
+  assert.equal(sent[0].phone, "5550011");
+});
+
+test("a person's own answer to a Yes/No tick pair is used, and a saved one fills in otherwise", () => {
+  const box = (option) => ({ type: "checkbox", question: "Are you willing to relocate?", label: option, option, choices: ["Yes", "No"], required: true });
+  const key = questionKey(box("No"));
+  const saved = { ...person, answers: [{ id: "common-relocate", answer: "Yes" }] };
+  assert.equal(suggestion(box("Yes"), saved).value, true);
+  assert.equal(suggestion(box("No"), saved), undefined);
+  const told = { ...saved, given: [{ key, answer: ["No"] }] };
+  assert.equal(suggestion(box("No"), told).value, true);
+  assert.equal(suggestion(box("Yes"), told), undefined);
 });

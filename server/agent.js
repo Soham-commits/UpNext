@@ -289,7 +289,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     };
     try {
       await authorize();
-      const already = new Set();
+      const tries = new Map();
       run.terms = policy.mode === "submit" && policy.terms === true;
       run.given = answers;
       if (reviewed) {
@@ -359,7 +359,8 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
         const wanted = fields.filter(
           (f) =>
             !f.filled &&
-            !already.has(f.id) &&
+            // One more go at a field that was redrawn while being filled.
+            (tries.get(f.id) || 0) < (quiet ? 2 : 1) &&
             !run.completed.has(f.id) &&
             (f.suggested ||
               (f.type === "file" && policy.document && /r[eé]sum[eé]|\bcv\b|curriculum/i.test(f.label))),
@@ -377,7 +378,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
           continue;
         }
         quiet = false;
-        already.add(field.id);
+        tries.set(field.id, (tries.get(field.id) || 0) + 1);
         await authorize();
         try {
           await answer(run, {

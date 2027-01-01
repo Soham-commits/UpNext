@@ -130,6 +130,13 @@ export const reusable = (field) => {
 };
 
 export const questionKey = (field) => normalized(field.question || field.label);
+// Some forms use a pair of tick boxes for a plain Yes or No.
+const yesOrNo = (field) =>
+  field.type === "checkbox" &&
+  !!field.question &&
+  field.choices?.length === 2 &&
+  /^yes\b/i.test(field.choices[0]) &&
+  /^no\b/i.test(field.choices[1]);
 export function suggestion(field, profile) {
   const asked = (field.question || field.label).replace(
     /\((?:strongly )?(?:preferred|required|optional)\)/gi,
@@ -154,6 +161,7 @@ export function suggestion(field, profile) {
     const found = picks.includes(field.type) ? pick(field, answer) : { value: trim(answer) };
     return found && { source, ...found };
   }
+  if (yesOrNo(field)) field = { ...field, type: "radio" };
   if (field.type === "checkbox")
     return profile.terms && field.required && terms.test(normalized(field.label))
       ? { source: "Accepted terms", value: true, text: "Accept" }
@@ -402,7 +410,7 @@ export function inspectForm() {
             question: question.replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim(),
             option: raw.replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim(),
             group: el.name,
-            ...(type === "radio" && el.name
+            ...(el.name && document.getElementsByName(el.name).length > 1
               ? {
                   choices: [...document.getElementsByName(el.name)].map((o) =>
                     (o.labels?.[0]?.innerText || "").replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim(),
