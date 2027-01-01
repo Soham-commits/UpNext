@@ -63,11 +63,11 @@ export async function enqueue(context) {
     store.catalog.hidden(job.id)
   )
     throw new Problem("Open a current listing before applying.", 409);
-  const { sources } = queryOf(data.prefs);
+  const prefs = queryOf(data.prefs);
   const query = queryOf(body.query || data.prefs);
   // A summary can omit searchable text. Recheck every criterion again on
   // the full posting before any applicant data can reach a live form.
-  if (!sources.includes(job.board) || !validFor(job, { ...query, terms: "" })) throw changed();
+  if (!validFor(job, { ...prefs, terms: "" }) || !validFor(job, { ...query, terms: "" })) throw changed();
   if (policy.document && !account.documents.some((doc) => doc.id === policy.document))
     throw new Problem("Choose an available résumé in swipe settings.");
   const previous = data.tracks.find((t) => sameJob(t.job, job));

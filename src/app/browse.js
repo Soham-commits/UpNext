@@ -5,7 +5,7 @@ import { canonical, openingKey, makeTrack, sameJob, moveTrack, notice, applyNoti
 // With automatic applying on, a swipe should end in an application. Search only
 // forms UpNext can send unless the person asks for the other sites as well.
 export const appliesItself = (data) => ["fill", "submit"].includes(data.automation?.mode);
-export function asFeed(result, query, inApp = query.inApp === true, step = 0) {
+export function asFeed(result, query, inApp = query.inApp === true) {
   const nearby = result.nearby || [];
   const jobs = [...result.jobs, ...nearby.map((n) => n.job)];
   return {
@@ -16,7 +16,6 @@ export function asFeed(result, query, inApp = query.inApp === true, step = 0) {
     total: result.total + nearby.length,
     query,
     inApp,
-    step,
     offset: jobs.length,
   };
 }

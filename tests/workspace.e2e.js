@@ -780,22 +780,15 @@ test("auto apply never ends on an empty screen, and a narrow search widens in on
   await page.goto(origin + "/app/#jobs");
   await page.reload();
   await page.locator('.swipe-card[data-depth="0"]').waitFor();
-  // Every step that UpNext can still apply to comes before the other sites.
-  const searched = asked.slice(asked.findIndex((q) => q.inApp));
-  assert.deepEqual(
-    searched.map((q) => [q.role, q.type, q.location, q.mode, !!q.inApp, !!q.beyond]),
-    [
-      ["Artificial Intelligence Intern", "Internship", "Pune", "Remote", true, false],
-      ["Artificial Intelligence Intern", "Internship", "India", "", true, true],
-      ["", "Internship", "India", "", true, true],
-      ["Artificial Intelligence Intern", "Internship", "Pune", "Remote", false, false],
-    ],
-  );
+  assert.ok(asked.some((q) => q.inApp));
+  // Running out never changes what the person asked for.
+  for (const q of asked.slice(asked.findIndex((q) => q.inApp)))
+    assert.deepEqual([q.role, q.location, q.mode], ["Artificial Intelligence Intern", "Pune", "Remote"]);
   await page.getByText(/No more jobs here that UpNext can apply to/).waitFor();
   if (process.env.UPNEXT_QA_DIR)
     await page.screenshot({ path: process.env.UPNEXT_QA_DIR + "/wider.png", fullPage: true });
-  await page.getByRole("button", { name: "All internships across India", exact: true }).click();
+  await page.getByRole("button", { name: "All internships, remote across India", exact: true }).click();
   for (let i = 0; asked.at(-1).role && i < 50; i++) await page.waitForTimeout(100);
   const { role, type, location, mode, start } = asked.at(-1);
-  assert.deepEqual([role, type, location, mode, start], ["", "Internship", "India", "", ""]);
+  assert.deepEqual([role, type, location, mode, start], ["", "Internship", "India", "Remote", ""]);
 });

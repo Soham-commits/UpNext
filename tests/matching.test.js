@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { matchingRole, nearMatch, taskNotice, widerSearches } from "../src/app/domain.js";
+import { matchingRole, nearMatch, taskNotice } from "../src/app/domain.js";
 import { asFeed } from "../src/app/browse.js";
 import { collectJobs, findJobs } from "../server/sources.js";
 import { api } from "../src/app/client.js";
@@ -78,33 +78,6 @@ test("a role typed now is offered even when the profile names another one", asyn
   );
 });
 
-test("a search that runs out goes wider in steps, closest work first, and only when asked", async () => {
-  const prefs = { sources, role: "AI Intern", type: "Internship", location: "Pune", mode: "Remote", start: "2027-01" };
-  const [country, any, ...rest] = widerSearches(prefs);
-  assert.deepEqual([country.role, country.location, country.mode, country.start], ["AI Intern", "India", "", ""]);
-  assert.deepEqual([any.role, any.type, any.location], ["", "Internship", "India"]);
-  assert.equal(rest.length, 0);
-  assert.deepEqual(widerSearches({ role: "", type: "Internship", location: "India", mode: "", start: "", confirmedStart: false }), []);
-  // Somebody looking for a job is never shown a different profession.
-  assert.deepEqual(
-    widerSearches({ role: "Accountant", type: "", location: "Pune", mode: "" }).map((q) => [q.role, q.location]),
-    [["Accountant", "India"]],
-  );
-  const read = board([
-    ["HR Intern", "Mumbai, India"],
-    ["Machine Learning Intern", "Bengaluru, India"],
-    ["Machine Learning Intern", "London"],
-    ["Data Engineer", "Mumbai, India"],
-  ]);
-  const found = await findJobs({ ...any, beyond: true, sources }, read, { prefs });
-  assert.deepEqual(
-    found.jobs.map((j) => j.title),
-    ["Machine Learning Intern", "HR Intern"],
-  );
-  assert.equal((await findJobs({ ...any, sources }, read, { prefs })).total, 0);
-  await assert.rejects(() => findJobs({ ...any, beyond: true, sources: ["stripe"] }, read, { prefs }));
-});
-
 test("keywords, companies, confirmed starts and stated pay are never relaxed", () => {
   const job = { title: "Web Developer", location: "Pune", pay: [{ currency: "INR", max: 100, period: "year" }] };
   assert.equal(nearMatch(job, { role: "Web developer", minPay: "500", currency: "INR" }), null);
@@ -116,6 +89,26 @@ test("keywords, companies, confirmed starts and stated pay are never relaxed", (
   assert.equal(nearMatch(job, { start: "2027-01", confirmedStart: true }), null);
   assert.equal(nearMatch({ title: "Highway Design Manager" }, { role: "Graphic designer" }), null);
   assert.equal(nearMatch({ title: "Cloud Sales Executive" }, { role: "Cloud engineer" }), null);
+});
+
+test("choosing remote or hybrid never lists on-site jobs or jobs without a workplace", async () => {
+  const read = board([
+    ["AI Intern", "Pune, India", "On-site"],
+    ["AI Intern", "Mumbai, India", "Hybrid"],
+    ["AI Intern", "Bengaluru, India", ""],
+    ["Machine Learning Intern", "Delhi, India", ""],
+    ["Machine Learning Intern", "India", "Remote"],
+    ["Sales Intern", "India", "Remote"],
+  ]);
+  const prefs = { sources, role: "AI Intern", type: "Internship", location: "Pune", mode: "Remote" };
+  const list = async (query) => {
+    const { jobs, nearby } = await findJobs(query, read, { prefs: { ...prefs, mode: query.mode || prefs.mode } });
+    return [...jobs, ...nearby.map((n) => n.job)].map((j) => [j.title, j.mode]);
+  };
+  assert.deepEqual(await list({}), [["Machine Learning Intern", "Remote"]]);
+  // An older page can't ask the server to go past the preferences either.
+  assert.deepEqual(await list({ location: "India", beyond: true }), [["Machine Learning Intern", "Remote"]]);
+  assert.deepEqual(await list({ mode: "Hybrid", location: "Mumbai" }), [["AI Intern", "Hybrid"]]);
 });
 
 test("a city search offers remote roles open to India, never remote roles elsewhere", () => {

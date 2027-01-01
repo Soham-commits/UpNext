@@ -1415,30 +1415,13 @@ export function relatedRole(job, role, type) {
   }
   return best;
 }
-// How many of someone's fields a title belongs to. It puts the closest work
-// first in a search that no longer names a role.
-export function affinity(job, role) {
-  const title = titleTerms(job.title);
-  const known = familiesOf(titleTerms(parts(role).join(" ")));
-  return known.filter((f) => f.field.test(title) && !f.not?.test(title)).length;
-}
-// The same search, one step wider each time: first anywhere in the country and
-// any workplace, then any role of the same type. Job type, companies, keywords
-// and pay are never dropped.
-export function widerSearches(q) {
-  const inIndia = q.location && matchesLocation(q.location, "India");
-  const open = { ...q, start: "", confirmedStart: false, mode: "", location: inIndia ? "India" : q.location };
-  const steps = [open];
-  if (q.role && q.type === "Internship") steps.push({ ...open, role: "" });
-  let last = JSON.stringify(q);
-  return steps.filter((step) => last !== (last = JSON.stringify(step)));
-}
 // Explain why a posting is close to a search it doesn't fully match. A detail
-// the employer states is never overridden, only one they left out.
+// the employer states is never overridden, only one they left out. A missing
+// workplace usually means an office, so it never passes for remote or hybrid.
 export function nearMatch(job, q, now = Date.now()) {
   const open = { ...q, role: "" };
   const why = [];
-  if (q.mode && !job.mode) {
+  if (q.mode === "On-site" && !job.mode) {
     open.mode = "";
     why.push("Workplace not listed");
   }

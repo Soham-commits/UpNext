@@ -230,9 +230,6 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
   // The search that also shows sites UpNext can't apply on, and whether that is
   // because everything it can apply to has been decided.
   const [otherSites, showOtherSites] = useState(null);
-  // How far past the chosen search the cards have gone to find more jobs
-  // UpNext can apply to. A different search starts from the beginning.
-  const [reached, goWider] = useState(null);
   const [recent, remember] = useState(null);
   const formRequest = useRef(initial.pending && page === "apply" ? arg : "");
   const main = useRef(),
@@ -452,8 +449,6 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
     setFeed,
     onlyFillable: !guest && appliesItself(data) && otherSites?.search !== JSON.stringify(q),
     ranOut: !!otherSites?.ranOut,
-    step: reached?.search === JSON.stringify(q) ? reached.step : 0,
-    goWider: (step) => goWider({ search: JSON.stringify(q), step }),
     showOtherSites: (on, ranOut = false) => showOtherSites(on ? { search: JSON.stringify(q), ranOut } : null),
     startSearch,
     startTour,
