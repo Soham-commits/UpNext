@@ -2,7 +2,8 @@ import { hosted } from "./environment.js";
 import { ApplicationSignal, Takeover } from "./takeover.jsx";
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preact/hooks";
 import { Check, X } from "lucide-preact";
-import { api, isActive } from "./client.js";
+import { api, documentBlob, isActive } from "./client.js";
+import { plainText } from "./resume.js";
 import { Access } from "./access.jsx";
 import { Workspace, Logo, Button, IconButton, Modal } from "./parts.jsx";
 import {
@@ -283,7 +284,31 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
     if (initial.pending) persist(initial.pending.change, initial.pending.message);
   }, []);
   const { data, documents } = user;
-  useFreshVersion(() => !saving && !edits.size && !document.querySelector("dialog[open]") && page !== "apply");
+  // Files saved before UpNext kept their words are read once, in this browser.
+  const unread = guest
+    ? ""
+    : documents
+        .filter((d) => !d.read)
+        .map((d) => d.id)
+        .join();
+  const readFiles = useRef(new Set()).current;
+  useEffect(() => {
+    (async () => {
+      for (const { id, name } of documents.filter((d) => unread.includes(d.id) && !readFiles.has(d.id))) {
+        readFiles.add(id);
+        try {
+          const blob = await documentBlob(id);
+          const text = await plainText(new File([blob], name));
+          await api("document-text", { id, text: text.slice(0, 20000) });
+        } catch {
+          /* The profile still answers. Try again next time the app opens. */
+        }
+      }
+    })();
+  }, [unread]);
+  useFreshVersion(
+    () => !saving && !edits.size && !document.querySelector("dialog[open]") && page !== "apply",
+  );
   const prefsKey = JSON.stringify(data.prefs);
   const lastPrefs = useRef(prefsKey);
   useLayoutEffect(() => {
@@ -449,7 +474,8 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
     setFeed,
     onlyFillable: !guest && appliesItself(data) && otherSites?.search !== JSON.stringify(q),
     ranOut: !!otherSites?.ranOut,
-    showOtherSites: (on, ranOut = false) => showOtherSites(on ? { search: JSON.stringify(q), ranOut } : null),
+    showOtherSites: (on, ranOut = false) =>
+      showOtherSites(on ? { search: JSON.stringify(q), ranOut } : null),
     startSearch,
     startTour,
     back: back.current,

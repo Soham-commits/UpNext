@@ -126,9 +126,10 @@ export function SwipeSettings({ close, start }) {
               {choice === "submit" ? " and submit a complete form without another review" : ""}.
             </CheckField>
             <CheckField checked={writes} onChange={write}>
-              Write open answers for me, like “Why do you want to join us?”, using my profile
-              {user.connections?.ai ? " and " + user.connections.ai : ""}. Facts it can’t find are still
-              asked.
+              Write open answers for me, like “Why do you want to join us?”
+              {user.connections?.ai ? " or “Describe a project you built”" : ""}, using my profile
+              {user.connections?.ai ? ", résumé and " + user.connections.ai : ""}. Facts it can’t find are
+              still asked.
             </CheckField>
             {choice === "submit" && (
               <CheckField checked={terms} onChange={accept}>

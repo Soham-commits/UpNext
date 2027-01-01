@@ -61,7 +61,7 @@ test("opinions are written, while personal, legal and pay questions stay with th
     ["Cover letter", "letter"],
     ["Is there anything else you'd like us to know?", "extra"],
     ["How did you hear about us?", "source"],
-    ["Describe a campaign you have run", "fact"],
+    ["Describe a campaign you have run", "experience"],
     ["Why are you leaving your current job?", "ask"],
     ["Why is there a gap in your career?", "ask"],
     ["What is your expected salary?", "ask"],
@@ -156,6 +156,111 @@ test("a stock-phrase answer is asked for again, and an outage falls back quietly
   const down = replies(new Error("offline"));
   const [second] = await writeAnswers({ questions, job, profile, ai, options: { request: down.request } });
   assert.match(second.answer, /I ran the newsletter/);
+});
+
+const maker = {
+  ...profile,
+  github: "https://github.com/alexrao-sample",
+  website: "",
+  skills: "Python, OpenCV, FastAPI",
+  resume:
+    "ALEX RAO\nprivate@example.test | +91 98765 43210\nML Intern, Corner Lane (Jun 2026 - Aug 2026)\nBuilt a receipt reader with OpenCV. Receipts were creased, so I added perspective correction.\nConnected a WhatsApp webhook to FastAPI and retried failed calls.",
+};
+test("screening questions are told apart from personal, pay and commitment ones", () => {
+  for (const [text, kind, type = "textarea"] of [
+    [
+      "Describe the most challenging computer vision problem you've solved - what did you learn?",
+      "experience",
+    ],
+    ["Given a large dataset of unlabelled images, how would you filter out blurred ones?", "knowledge"],
+    ["How are language and vision transformers different from each other?", "knowledge"],
+    ["How would you handle race conditions in a booking system?", "knowledge"],
+    ["Have you built an LLM-powered application? Share a repository or demo if available.", "experience"],
+    ["What is your proficiency in PyTorch and Python?", "level"],
+    ["Describe your experience with React", "level"],
+    ["Skills*", "skills"],
+    ["Share a link to your portfolio or work samples", "link", "text"],
+    ["How many years have you used Python?", "fact"],
+    ["What is your CGPA?", "fact", "text"],
+    ["What is 7 + 5?", "ask"],
+    ["How would you describe your race?", "ask"],
+    ["Explain any gaps in your résumé", "ask"],
+    ["Can you commit 15-20 hours per week for three months?", "ask"],
+    ["Are you comfortable with the unpaid internship terms?", "ask"],
+    ["How would you sort a list? Do not use AI to answer.", "ask"],
+  ])
+    assert.equal(kindOf(q(text, { type }), job), kind, text);
+});
+
+test("AI answers screening questions from the résumé and general knowledge, never from invented work", async () => {
+  const questions = [
+    q("Describe the most challenging project you have built"),
+    q("How would you filter blurred images out of a dataset?"),
+    q("What is your proficiency in PyTorch and Python?"),
+    q("How would you resize an image?"),
+    q("Have you deployed an application?"),
+    q("How comfortable are you with PyTorch?"),
+    q("How do you test a model?"),
+    q("Skills"),
+    q("GitHub or portfolio link", { type: "text", input: "url" }),
+  ];
+  const answers = [
+    {
+      id: 0,
+      answer:
+        "A receipt reader at Corner Lane.\nThe receipts were creased, so I added perspective correction.",
+      evidence: "Built a receipt reader with OpenCV ... I added perspective correction",
+    },
+    {
+      id: 1,
+      answer:
+        "I'd score each image by the variance of its Laplacian at 512 pixels and drop the lowest 10%.",
+      evidence: "",
+    },
+    {
+      id: 2,
+      answer: "Python is what I use most. PyTorch isn't on my résumé yet.",
+      evidence: ["Built a receipt reader with OpenCV"],
+    },
+    { id: 3, answer: "I built a resizer used by 400 people, so I'd reuse that.", evidence: "" },
+    {
+      id: 4,
+      answer: "Yes, it's live at https://made-up.example.",
+      evidence: "Connected a WhatsApp webhook",
+    },
+    { id: 5, answer: "I'm very comfortable with PyTorch and use it daily.", evidence: "Python" },
+    { id: 6, answer: null, evidence: "" },
+  ];
+  // A real line break inside JSON text is a common slip.
+  const { request, calls } = replies(JSON.stringify({ answers }).replace("Lane.\\n", "Lane.\n"), []);
+  const done = await writeAnswers({ questions, job, profile: maker, ai, options: { request } });
+  const by = Object.fromEntries(done.map((d) => [d.question, d.answer]));
+  assert.match(by[questions[0].question], /perspective correction/);
+  assert.match(by[questions[1].question], /Laplacian at 512 pixels/);
+  assert.match(by[questions[2].question], /PyTorch isn't on my résumé yet/);
+  for (const i of [3, 4, 5, 6]) assert.equal(by[questions[i].question], undefined, questions[i].question);
+  assert.equal(by.Skills, maker.skills);
+  assert.equal(by["GitHub or portfolio link"], maker.github);
+  // What went too far is asked once more. An honest "not in the profile" isn't.
+  assert.equal(calls.length, 2);
+  const again = JSON.parse(calls[1].body.messages[1].content).questions.map((i) => i.question);
+  assert.deepEqual(
+    again,
+    [3, 4, 5].map((i) => questions[i].question),
+  );
+  const sent = JSON.stringify(calls);
+  assert.match(sent, /Jun 2026 - Aug 2026/);
+  assert.doesNotMatch(sent, /private@example|98765|5550011/);
+  // Without a key only what needs no writing is filled in.
+  const plainly = await writeAnswers({ questions, job, profile: maker });
+  assert.deepEqual(
+    plainly.map((d) => d.question),
+    ["Skills", "GitHub or portfolio link"],
+  );
+  // The whole résumé only goes along with questions that need it.
+  const other = replies([]);
+  await writeAnswers({ questions: [q("Why this company?")], job, profile: maker, ai, options: other });
+  assert.doesNotMatch(JSON.stringify(other.calls), /perspective correction/);
 });
 
 test("emails keep to known facts and drop placeholders", async () => {

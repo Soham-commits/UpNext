@@ -224,6 +224,14 @@ export function Takeover({ jobId, live: startLive }) {
               Send answers like these without asking me next time
             </CheckField>
           )}
+          {!user.connections?.ai && askable.some((q) => q.type === "textarea" && !q.draft) && (
+            <p class="hint">
+              <a href="#profile/settings" onClick={close}>
+                Connect a free AI key
+              </a>{" "}
+              and UpNext answers questions like these from your résumé.
+            </p>
+          )}
           {questions.some((q) => q.type === "file") && !documents.length && (
             <p class="hint">
               <a href="#profile/documents" onClick={close}>

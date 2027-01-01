@@ -339,6 +339,7 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
     const { data } = store.get(owner) || {};
     // Read before anything waits: a hosted request closes this copy early.
     const ai = data && aiFor(store, owner);
+    const resume = data && store.resumeText(owner, data.automation?.document);
     const job = data?.tracks.find((t) => t.job.id === jobId)?.job;
     if (!job) throw changed();
     const fits = exact ? (j, q) => q.sources.includes(j.board) && filterJob(j, q) : validFor;
@@ -377,7 +378,7 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
       const words = await writeAnswers({
         questions: prepared.questions.filter((q) => !given.some((a) => a.key === q.key)),
         job: current,
-        profile: data.profile,
+        profile: { ...data.profile, resume },
         ai,
         options: { request: askModel },
       });

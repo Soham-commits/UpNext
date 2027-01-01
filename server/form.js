@@ -385,7 +385,7 @@ export function inspectForm() {
       if (required || (choosing ? el.checked : el.value)) unsupported++;
       continue;
     }
-    label = label.slice(0, 300);
+    label = label.slice(0, 1500);
     const hasChoice = type === "checkbox" || type === "radio";
     // Styled menus keep the chosen option beside an empty search box.
     const chosen = list ? el.closest('[class*="control"]')?.querySelector('[class*="single-value"]') : null;
@@ -538,7 +538,7 @@ export function askQuestions(raw) {
     list.set(key, {
       key,
       field: identify(f),
-      question: (f.question || f.label).slice(0, 300),
+      question: (f.question || f.label).slice(0, 1500),
       type,
       ...(["email", "tel", "url", "number"].includes(f.type) ? { input: f.type } : {}),
       ...(choices ? { options: choices.slice(0, 300) } : {}),

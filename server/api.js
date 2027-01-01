@@ -349,6 +349,7 @@ export function createApi({
           return send(null);
         }
         if (route === "POST documents") return send(store.upload(id, body));
+        if (route === "POST document-text") return send(store.readFile(id, body.id, body.text));
         if (route === "POST remove-document") return send(store.removeFile(id, body.id));
         if (route.startsWith("GET documents/")) {
           const file = store.file(id, route.slice(14));

@@ -645,8 +645,9 @@ export function Connections({ only }) {
             </p>
             <p class="hint">
               To write answers and emails, UpNext sends the question, the job posting and your name, city,
-              summary, skills, experience and education to {ai}. It never sends your email, phone or saved
-              answers.
+              summary, skills, experience and education to {ai}. For questions about your skills and
+              projects it also sends your résumé’s text and profile links. It takes out your email and
+              phone, and never sends saved answers.
             </p>
             <details class="disclosure">
               <summary>
@@ -674,7 +675,7 @@ const AiKey = ({ connected, note }) => (
     action="Test and connect"
     note={
       (connected ? "" : note + " ") +
-      "Your name, city, summary, skills, experience and education go to the provider with each question, job posting and email you ask for. Your email, phone and saved answers don’t."
+      "Your name, city, summary, skills, experience and education go to the provider with each question, job posting and email you ask for. For questions about your skills and projects, so do your résumé’s text and profile links, without your email and phone. Saved answers are never sent."
     }
     fields={[{ name: "key", label: "API key", type: "password", placeholder: "Paste your key" }]}
   >

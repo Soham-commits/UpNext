@@ -58,11 +58,11 @@ export function extract(text) {
       fields[section] = [fields[section], content]
         .filter(Boolean)
         .join(section === "skills" ? ", " : "\n")
-        .slice(0, section === "skills" ? 450 : 2400);
+        .slice(0, { skills: 600, experience: 8000, education: 4000 }[section] || 2400);
   }
   return Object.fromEntries(Object.entries(fields).filter(([, v]) => !!v));
 }
-async function plainText(file) {
+export async function plainText(file) {
   if (/\.txt$/i.test(file.name)) return file.text();
   const data = new Uint8Array(await file.arrayBuffer());
   if (/\.docx$/i.test(file.name)) {
@@ -107,11 +107,10 @@ export async function readResume(file) {
   if (!file || !/\.(pdf|docx|txt)$/i.test(file.name) || !file.size || file.size > maxSize)
     throw Error(`Choose a PDF, DOCX or TXT file up to ${uploadMB} MB.`);
   const document = await encodeFile(file);
-  const fields = await plainText(file)
-    .then(extract)
-    .catch(() => ({}));
+  const text = await plainText(file).catch(() => "");
+  const fields = text ? extract(text) : {};
   return {
-    document,
+    document: { ...document, text: text.slice(0, 20000) },
     fields,
     note: Object.keys(fields).length
       ? "Review the details we found before saving."

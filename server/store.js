@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { Problem, queryOf } from "./sources.js";
 import { validateRoutine } from "./schedule.js";
 import { sharedKey } from "./ai.js";
-import { stages, initialPrefs, openingKey, canonical } from "../src/app/domain.js";
+import { trim, stages, initialPrefs, openingKey, canonical } from "../src/app/domain.js";
 export const hash = (token) => createHash("sha256").update(token).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
 const codeDigest = (code) => hash(String(code).replace(/[\s-]/g, "").toLowerCase());
@@ -186,6 +186,14 @@ export function openStore(
   ])
     if (!columns.some((c) => c.name === name))
       db.exec(`ALTER TABLE applications ADD COLUMN ${name} ${type}`);
+  // The words in a résumé, read in the person's browser. Missing until read.
+  if (
+    !db
+      .prepare("PRAGMA table_info(documents)")
+      .all()
+      .some((c) => c.name === "text")
+  )
+    db.exec("ALTER TABLE documents ADD COLUMN text TEXT");
   migrateWorkspaces(db);
   const catalog = sharedCatalog || openCatalog(db);
   const query = (sql) => db.prepare(sql);
@@ -258,7 +266,9 @@ export function openStore(
       data,
       connections: connected(id),
       tasks: tasks(id),
-      documents: query("SELECT id,name,size,type FROM documents WHERE owner=? ORDER BY rowid DESC").all(id),
+      documents: query(
+        "SELECT id,name,size,type,text IS NOT NULL AS read FROM documents WHERE owner=? ORDER BY rowid DESC",
+      ).all(id),
     };
   }
   const connection = (id, kind) =>
@@ -275,6 +285,7 @@ export function openStore(
       ...(ai ? { ai: ai.name } : lent ? { ai: lent.name, shared: true } : {}),
     };
   }
+  const wordsOf = (text) => (typeof text === "string" ? trim(text).slice(0, 20000) : null);
   function upload(id, file) {
     const name = String(file.name || "")
       .replace(/[\r\n/\\\0]/g, "")
@@ -287,13 +298,14 @@ export function openStore(
       throw new Problem("Use a PDF, DOCX or TXT file up to 5 MB.");
     if (query("SELECT COUNT(*) AS n FROM documents WHERE owner=?").get(id).n >= 10)
       throw new Problem("Remove an old document before uploading another.");
-    query("INSERT INTO documents VALUES(?,?,?,?,?,?)").run(
+    query("INSERT INTO documents(id,owner,name,size,type,content,text) VALUES(?,?,?,?,?,?,?)").run(
       randomUUID(),
       id,
       name,
       bytes.length,
       type,
       bytes,
+      wordsOf(file.text),
     );
     return get(id).documents;
   }
@@ -398,6 +410,19 @@ export function openStore(
     waiting: (id) => !!query("SELECT 1 FROM applications WHERE owner=? AND status='queued'").get(id),
     scheduled: () => query("SELECT id FROM workspaces WHERE scheduled=1").all(),
     file: (id, doc) => query("SELECT * FROM documents WHERE owner=? AND id=?").get(id, doc),
+    readFile(id, doc, text) {
+      query("UPDATE documents SET text=? WHERE owner=? AND id=? AND text IS NULL").run(
+        wordsOf(text) ?? "",
+        id,
+        String(doc),
+      );
+      return get(id).documents;
+    },
+    // The résumé being sent, or the newest one that could be read.
+    resumeText: (id, doc) =>
+      query(
+        "SELECT text FROM documents WHERE owner=? AND text<>'' ORDER BY id=? DESC, rowid DESC LIMIT 1",
+      ).get(id, doc || "")?.text || "",
     removeFile(id, doc) {
       query("DELETE FROM documents WHERE owner=? AND id=?").run(id, doc);
       return get(id).documents;
