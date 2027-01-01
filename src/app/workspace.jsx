@@ -183,6 +183,34 @@ function useAccount(initial, toast, edits, exit) {
   return { user, save, mutate, saving, stale, setStale, replace };
 }
 
+// A tab can stay open for days. When someone returns to it and a newer version
+// has been published, load that, unless it would interrupt what they're doing.
+function useFreshVersion(idle) {
+  const ready = useRef(idle);
+  ready.current = idle;
+  useEffect(() => {
+    const file = document.querySelector('script[type="module"][src*="/assets/"]')?.getAttribute("src");
+    if (!file) return;
+    let checked = Date.now();
+    async function check() {
+      if (document.hidden || Date.now() - checked < 60_000) return;
+      checked = Date.now();
+      try {
+        const page = await fetch(location.pathname, { cache: "no-store" });
+        const html = page.ok ? await page.text() : "";
+        if (html.includes("/assets/") && !html.includes(file) && ready.current()) location.reload();
+      } catch {
+        /* Offline. Look again next time. */
+      }
+    }
+    document.addEventListener("visibilitychange", check);
+    addEventListener("focus", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      removeEventListener("focus", check);
+    };
+  }, []);
+}
 export function WorkspaceApp({ initial, exit, enter, legacy }) {
   const guest = initial.guest;
   const [[page, arg], setPage] = useState(route);
@@ -255,6 +283,7 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
     if (initial.pending) persist(initial.pending.change, initial.pending.message);
   }, []);
   const { data, documents } = user;
+  useFreshVersion(() => !saving && !edits.size && !document.querySelector("dialog[open]") && page !== "apply");
   const prefsKey = JSON.stringify(data.prefs);
   const lastPrefs = useRef(prefsKey);
   useLayoutEffect(() => {

@@ -92,7 +92,8 @@
 .app-signal {
   position: fixed;
   z-index: 31;
-  top: calc(var(--top) + 14px);
+  /* The empty middle of the row above the cards, clear of every button. */
+  top: calc(var(--top) + 97px);
   left: var(--side);
   right: 0;
   width: max-content;
@@ -197,6 +198,11 @@
     background: #ffffffd9;
   }
 }
+@media (max-height: 820px) {
+  .app-signal {
+    top: calc(var(--top) + 80px);
+  }
+}
 @media (max-width: 779px) {
   .deck-bar:has(.swipe-mode) .undo-pass {
     font-size: 0;
@@ -215,6 +221,7 @@
     display: none;
   }
   .app-signal {
+    top: calc(var(--top) + 10px);
     right: 14px;
     left: 14px;
     width: auto;
