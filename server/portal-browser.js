@@ -304,10 +304,16 @@ export async function openPortal(targetUrl, options = {}) {
             await label.click({ timeout: 1500 }).catch(() => label.evaluate((el) => el.click()));
           }
         } else {
-          // A page that is redrawing can drop what was just typed.
+          // Some pages keep an answer only once the cursor leaves the field,
+          // and some number boxes only accept real key presses.
           for (let i = 0; i < 4; i++) {
-            await handle.fill(value);
-            await page.waitForTimeout(i ? 150 * i : 30);
+            if (i < 2) await handle.fill(value);
+            else {
+              await handle.focus();
+              await handle.type(value, { delay: 10, timeout: 15000 });
+            }
+            if (i) await page.keyboard.press("Tab");
+            await page.waitForTimeout(i ? 120 : 50);
             const now = await handle.evaluate((el) => (el.isConnected ? el.value : null));
             if (now !== "" || !value) break;
           }
@@ -330,7 +336,9 @@ export async function openPortal(targetUrl, options = {}) {
         }
       const kept =
         after.current === (file?.name ?? value) ||
-        (field.type === "tel" && !!value && agrees(after, { value }));
+        (field.type === "tel" && !!value && agrees(after, { value })) ||
+        // "800000" shown as "8,00,000" is the same number.
+        (/^\d+$/.test(value) && String(after.current).replaceAll(",", "") === value);
       if (!kept)
         throw new Problem("The portal didn’t retain that value. Check the form before retrying.", 409);
       return after.current;

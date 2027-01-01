@@ -333,8 +333,10 @@ test("a cookie banner is declined and an answer the page drops is typed again", 
 <label><input type="radio" name="family" value="1" required>I don't have any family member working here</label>
 <label><input type="radio" name="family" value="2" required>I have a family member working here</label></fieldset>
 <script>
-let drops = 2;
-document.querySelector("[name=year]").addEventListener("input", (e) => drops-- > 0 && setTimeout(() => (e.target.value = "")));
+let keys = 0;
+const year = document.querySelector("[name=year]");
+year.addEventListener("keydown", () => keys++);
+year.addEventListener("input", () => { year.value = keys < 2 && year.value.length > 1 ? "" : year.value.length === 4 ? "2,027" : year.value; });
 document.body.insertAdjacentHTML("beforeend", '<div id="banner" style="position:fixed;inset:0;background:#fff8">This site uses cookies <button id="all">Accept all</button><button id="few">Agree to necessary</button></div>');
 document.querySelector("#all").onclick = () => (document.cookie = "all=1");
 document.querySelector("#few").onclick = () => document.querySelector("#banner").remove();
@@ -346,7 +348,7 @@ document.querySelector("#few").onclick = () => document.querySelector("#banner")
   const { view, submit, sent } = await apply(t, { extra, profile });
   assert.ok(view.review, view.message);
   await submit();
-  assert.equal(sent[0].year, "2027");
+  assert.equal(sent[0].year, "2,027");
   assert.equal(sent[0].family, "1");
 });
 
