@@ -32,6 +32,7 @@ import {
 } from "./parts.jsx";
 import { api } from "./client.js";
 import {
+  matchesLocation,
   maxBoards,
   boardPattern,
   monthName,
@@ -269,8 +270,38 @@ function FilterPanel({ filters, set, apply, clear, saveSearch }) {
     </form>
   );
 }
+// A narrow search runs out quickly. Offer the next wider one in a single tap.
+// Saved preferences start a new search by themselves.
+function Wider({ prefs, save, saving }) {
+  const inIndia = prefs.location && matchesLocation(prefs.location, "India");
+  const open = { ...prefs, start: "", confirmedStart: false, mode: "", location: inIndia ? "India" : "" };
+  const place = inIndia ? "across India" : "anywhere";
+  const kind = prefs.type === "Internship" ? "internships" : "jobs";
+  const choices = [
+    [prefs.role ? prefs.role + " " + place : "All " + kind + " " + place, open],
+    prefs.role && ["All " + kind + " " + place, { ...open, role: "" }],
+  ].filter((c) => c && JSON.stringify(c[1]) !== JSON.stringify(prefs));
+  if (!choices.length) return null;
+  return (
+    <section class="wider" aria-label="Widen your search">
+      <p class="hint">Few jobs match “{searchLabel(prefs)}”. Try a wider search:</p>
+      <div class="actions">
+        {choices.map(([name, next]) => (
+          <Button
+            key={name}
+            kind="outline"
+            disabled={saving}
+            onClick={() => save((d) => ({ ...d, prefs: next }))}
+          >
+            {name}
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
+}
 export function Jobs() {
-  const { guest, open, data, save, q, setQ, feed, setFeed, startSearch, saving, toast, onlyFillable, showOtherSites } =
+  const { guest, open, data, save, q, setQ, feed, setFeed, startSearch, saving, toast, onlyFillable, ranOut, showOtherSites } =
     useApp();
   const cards = data.jobView !== "list";
   const [filters, set] = useState(q),
@@ -305,7 +336,8 @@ export function Jobs() {
     previousReach.current = within(params);
     if (!guest && location.search && JSON.stringify(params) !== JSON.stringify(q))
       history.replaceState(null, "", location.pathname + location.hash);
-    setQ(params);
+    // Setting it again could undo a newer search that is about to arrive.
+    if (params !== q) setQ(params);
     if (!refresh || !hasResults) setFeed(null);
     try {
       const result = await api(
@@ -427,6 +459,11 @@ export function Jobs() {
     )
       showMore();
   }, [cards, deck.length, visible.length, hasNext, paging, loading, feed?.offset]);
+  // Never end on an empty screen while the same search has more elsewhere.
+  useEffect(() => {
+    if (onlyFillable && !q.inApp && hasResults && !hasNext && !loading && !paging && !error)
+      if (!(cards ? deck : visible).length) showOtherSites(true, true);
+  }, [cards, deck.length, visible.length, hasNext, hasResults, onlyFillable, loading, paging]);
   const extra = [
     "mode",
     "type",
@@ -482,11 +519,18 @@ export function Jobs() {
     <p class="hint deck-reach">
       {onlyFillable
         ? "Showing jobs UpNext can apply to for you. "
-        : "Including jobs you have to apply to yourself. "}
-      <button type="button" class="text-link" onClick={() => showOtherSites(onlyFillable)}>
-        {onlyFillable ? "Show other sites too" : "Only jobs UpNext can apply to"}
-      </button>
+        : ranOut
+          ? "No more jobs here that UpNext can apply to. You apply to these yourself."
+          : "Including jobs you have to apply to yourself. "}
+      {(onlyFillable || !ranOut) && (
+        <button type="button" class="text-link" onClick={() => showOtherSites(onlyFillable)}>
+          {onlyFillable ? "Show other sites too" : "Only jobs UpNext can apply to"}
+        </button>
+      )}
     </p>
+  );
+  const widen = !guest && !loading && hasResults && !hasNext && deck.length <= 3 && (
+    <Wider prefs={data.prefs} save={save} saving={saving} />
   );
   const placeholder =
     loading || (!hasResults && !error) ? (
@@ -551,6 +595,7 @@ export function Jobs() {
             />
           )}
           {reach}
+          {widen}
           <ErrorText>{pageError}</ErrorText>
         </div>
       ) : (

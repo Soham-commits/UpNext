@@ -199,7 +199,9 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
       );
     }),
     [feed, setFeed] = useState(null);
-  const [otherSites, showOtherSites] = useState(false);
+  // The search that also shows sites UpNext can't apply on, and whether that is
+  // because everything it can apply to has been decided.
+  const [otherSites, showOtherSites] = useState(null);
   const [recent, remember] = useState(null);
   const formRequest = useRef(initial.pending && page === "apply" ? arg : "");
   const main = useRef(),
@@ -416,8 +418,9 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
     setQ,
     feed,
     setFeed,
-    onlyFillable: !guest && appliesItself(data) && !otherSites,
-    showOtherSites,
+    onlyFillable: !guest && appliesItself(data) && otherSites?.search !== JSON.stringify(q),
+    ranOut: !!otherSites?.ranOut,
+    showOtherSites: (on, ranOut = false) => showOtherSites(on ? { search: JSON.stringify(q), ranOut } : null),
     startSearch,
     startTour,
     back: back.current,

@@ -92,18 +92,22 @@
 .app-signal {
   position: fixed;
   z-index: 31;
-  top: calc((var(--top) - 60px) / 2);
-  right: clamp(175px, 15vw, 260px);
+  top: calc(var(--top) + 14px);
+  left: var(--side);
+  right: 0;
+  width: max-content;
+  margin-inline: auto;
   display: flex;
   align-items: center;
   max-width: min(382px, calc(100vw - 28px));
   padding: 4px 7px 4px 8px;
-  background: #18181a;
-  color: white;
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  color: var(--ink);
   border-radius: 42px;
-  box-shadow: 0 9px 30px #0002;
+  box-shadow: var(--glass-edge), 0 14px 44px #0002;
   animation: app-expand 0.42s var(--ease) both;
-  transform-origin: 78% top;
+  transform-origin: center top;
 }
 .app-signal button:first-child {
   display: flex;
@@ -131,15 +135,15 @@
 }
 .app-signal small {
   font-size: 13px;
-  color: #d1d1d6;
+  color: #55555c;
   margin-top: 2px;
 }
 .app-signal .icon-btn {
   flex: none;
   width: 38px;
   height: 38px;
-  color: white;
-  background: #ffffff1e;
+  color: inherit;
+  background: #ffffff8c;
   border: 0;
 }
 .app-signal svg.lucide {
@@ -190,12 +194,7 @@
     border-color: #b2b2b7;
   }
   .app-signal .icon-btn:hover {
-    background: #ffffff30;
-  }
-}
-@media (max-width: 1080px) {
-  .app-signal {
-    right: 14px;
+    background: #ffffffd9;
   }
 }
 @media (max-width: 779px) {
@@ -218,11 +217,7 @@
   .app-signal {
     right: 14px;
     left: 14px;
-    margin: auto;
-    transform-origin: 70% top;
-  }
-  .shell:has(.app-signal) > .top-bar > * {
-    visibility: hidden;
+    width: auto;
   }
   .app-signal button:first-child {
     flex: 1;

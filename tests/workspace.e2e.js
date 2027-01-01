@@ -742,3 +742,50 @@ test("a narrow search shows labelled close matches and auto-applies only to the 
     await page.screenshot({ path: process.env.UPNEXT_QA_DIR + "/answers.png", fullPage: true });
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
 });
+
+test("auto apply never ends on an empty screen, and a narrow search widens in one tap", async (t) => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
+  t.after(() => page.context().close());
+  page.setDefaultTimeout(15000);
+  const asked = [];
+  await page.route("**/api/jobs", (route) => {
+    const body = route.request().postDataJSON();
+    asked.push(body);
+    const jobs = body.inApp ? [] : [seal(samples[0])];
+    return route.fulfill({
+      json: { jobs, total: jobs.length, failed: [], checkedAt: new Date().toISOString() },
+    });
+  });
+  await page.goto(origin + "/app/");
+  await register(page, "narrowsearch");
+  await page.keyboard.press("Escape");
+  await page.evaluate(async () => {
+    const { id, session } = Object.values(sessionStorage)
+      .map((v) => JSON.parse(v))
+      .find((v) => v?.session);
+    const headers = {
+      ...{ "x-upnext": "workspace", "content-type": "application/json" },
+      ...{ "x-upnext-id": id, "x-upnext-session": session },
+    };
+    const { data, version } = await (await fetch("/api/session", { headers })).json();
+    Object.assign(data.prefs, { role: "Artificial Intelligence Intern", type: "Internship" });
+    Object.assign(data.prefs, { location: "Pune", mode: "Remote", start: "2027-01" });
+    data.automation = { mode: "submit", document: "", terms: false, writes: true };
+    const r = await fetch("/api/state", {
+      ...{ method: "PUT", headers },
+      body: JSON.stringify({ data, version }),
+    });
+    if (!r.ok) throw Error(await r.text());
+  });
+  await page.goto(origin + "/app/#jobs");
+  await page.reload();
+  await page.locator('.swipe-card[data-depth="0"]').waitFor();
+  assert.ok(asked.some((q) => q.inApp));
+  await page.getByText(/No more jobs here that UpNext can apply to/).waitFor();
+  if (process.env.UPNEXT_QA_DIR)
+    await page.screenshot({ path: process.env.UPNEXT_QA_DIR + "/wider.png", fullPage: true });
+  await page.getByRole("button", { name: "All internships across India", exact: true }).click();
+  for (let i = 0; asked.at(-1).role && i < 50; i++) await page.waitForTimeout(100);
+  const { role, type, location, mode, start } = asked.at(-1);
+  assert.deepEqual([role, type, location, mode, start], ["", "Internship", "India", "", ""]);
+});

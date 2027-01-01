@@ -14,13 +14,13 @@ const attempted = "Submission attempted. Check the employer’s confirmation bef
 // sent. A routine only applies to exact matches.
 const validFor = (job, filter) =>
   filter.sources.includes(job.board) && (filterJob(job, filter) || !!nearMatch(job, filter));
-// Agreement covers the preferences, contact details and settings at that moment.
-// Saving one more answer for next time doesn't withdraw it. A routine has its own
-// saved filters, so changing the ones on the Jobs page doesn't either.
-const signature = ({ prefs, profile, automation }, exact) => {
+// Agreement covers the contact details and settings at that moment. Saving one
+// more answer for next time doesn't withdraw it. Neither does searching for
+// something else: the card was checked when it was chosen, and its posting is checked again.
+const signature = ({ profile, automation }) => {
   const { answers, ...contact } = profile;
   const { writes, ...sharing } = automation || {};
-  return hash(JSON.stringify([exact ? "routine" : prefs, contact, automation && sharing]));
+  return hash(JSON.stringify(["routine", contact, automation && sharing]));
 };
 // A routine that may apply is its own standing permission. It works with nobody
 // signed in and ends when the routine is paused, changed or deleted.
@@ -119,7 +119,7 @@ export function enqueueFound(store, owner, routine, session = standing + routine
       message: waiting,
       request: {
         ...{ query: queryOf(routine.query), policy, exact: true },
-        ...{ compact: false, consent: signature(data, true), answers: [] },
+        ...{ compact: false, consent: signature(data), answers: [] },
       },
     });
     count++;
@@ -191,7 +191,7 @@ export async function resume(context) {
       ...past,
       policy,
       compact: body.compact === true,
-      consent: signature(data, past.exact),
+      consent: signature(data),
       reviewed: body.reviewed === true,
       answers: [...fresh, ...past.answers.filter((a) => !fresh.some((f) => f.key === a.key))],
     },
@@ -282,7 +282,7 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
       row.status !== "running" ||
       row.session !== session ||
       Date.now() - row.updated > 170000 ||
-      signature(current, exact) !== consent ||
+      signature(current) !== consent ||
       !current.tracks.some(
         (t) =>
           t.job.id === jobId && t.stage === "Preparing" && !t.history.some((h) => h.stage === "Applied"),
@@ -310,7 +310,7 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
           // Nobody is there to take over a page a routine opened. Its questions
           // are kept, and answering them opens the form again.
           if (session.startsWith(standing)) token = "";
-          if (!allowed(db, owner, session) || signature(db.get(owner).data, exact) !== consent) {
+          if (!allowed(db, owner, session) || signature(db.get(owner).data) !== consent) {
             token = "";
             questions = undefined;
             if (status === "needs") message = changed().message;
@@ -341,11 +341,9 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
     const ai = data && aiFor(store, owner);
     const job = data?.tracks.find((t) => t.job.id === jobId)?.job;
     if (!job) throw changed();
-    const prefs = queryOf(data.prefs);
     const fits = exact ? (j, q) => q.sources.includes(j.board) && filterJob(j, q) : validFor;
     const current = await details(job.board, job.listingId, readBoard, { fresh: true, hint: job.url });
     if (
-      (!exact && !fits(current, prefs)) ||
       !fits(current, query) ||
       portalTarget(current) !== portalTarget(job) ||
       current.id !== jobId ||

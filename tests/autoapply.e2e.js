@@ -205,6 +205,13 @@ for (const width of [1440, 390])
         await page.goto(origin + "/app/#jobs");
         await modal.getByText("Take over at Paytm").waitFor();
       }
+      // The popup sits in the middle of the working area, beside the sidebar.
+      const place = await page.evaluate(() => {
+        const box = document.querySelector("dialog[open]").getBoundingClientRect();
+        const main = document.querySelector("main").getBoundingClientRect();
+        return Math.abs(box.left + box.right - main.left - main.right) / 2;
+      });
+      assert.ok(place <= 12, "off centre by " + place);
       const one = await answerOne(true);
       await modal.getByText("Take over at Paytm").waitFor();
       const two = await answerOne(false);

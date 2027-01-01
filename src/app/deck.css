@@ -416,6 +416,15 @@
   text-align: center;
   margin: 14px auto 0;
 }
+.wider {
+  margin-top: 16px;
+  text-align: center;
+}
+.wider .actions {
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
 .deck-reach .text-link {
   display: inline;
 }
