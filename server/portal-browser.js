@@ -17,6 +17,7 @@ const assets = new Set([
   "dcvxs6ggqztsa.cloudfront.net",
   "workablehr.s3.amazonaws.com",
   "workable-application-form.s3.amazonaws.com",
+  "workable-application-form.s3.us-east-1.amazonaws.com",
   "www.gstatic.com",
   "www.recaptcha.net",
   "www.google.com",

@@ -728,7 +728,7 @@ export const commonQuestions = [
     id: "start",
     question: "Earliest start date",
     placeholder: "Immediately, 1 August…",
-    test: /^(?:what is |please (?:indicate|mention|share) )?(?:your )?(?:earliest |expected |preferred |tentative )?(?:possible |available )?(?:start|joining) date(?: or notice period(?: required)?)?$|^(?:when|how soon) (?:can|could|would|are) you (?:be )?(?:able to |available to )?(?:start|join)(?: (?:us|work(?:ing)?))?$/,
+    test: /^(?:what is |please (?:indicate|mention|share) )?(?:your )?(?:earliest |expected |preferred |tentative )?(?:possible |available )?(?:start|joining) date(?: or notice period(?: required)?)?$|^(?:when|how soon) (?:can|could|would|are) you (?:be )?(?:able to |available to )?(?:start|join)(?: (?:us|work(?:ing)?))?(?: if (?:selected|hired|offered(?: the (?:job|role|position))?))?$/,
   },
   {
     id: "pin",

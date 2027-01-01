@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createAgent } from "../server/agent.js";
-import { openPortal } from "../server/portal-browser.js";
+import { allowedRequest, openPortal } from "../server/portal-browser.js";
 import { sameChoice, suggestion } from "../server/form.js";
 import { asJob } from "../server/sources.js";
 import { blank, commonAnswer, makeTrack } from "../src/app/domain.js";
@@ -318,4 +318,11 @@ test("common answers fit the unit asked for, and are left open when they can't",
   assert.equal(ask({ gender: "Male" }, "Gender"), "Male");
   assert.equal(sameChoice(["I have never been employed by X", "I was previously employed by X"], "No"), "I have never been employed by X");
   assert.equal(sameChoice(["Yes, I already live there", "No"], "Yes"), undefined);
+});
+
+test("Workable can receive the résumé it asks for", () => {
+  const form = new URL("https://apply.workable.com/acme/j/ABC123/apply");
+  const allowed = (url) => allowedRequest(form, new URL(url));
+  assert.equal(allowed("https://workable-application-form.s3.us-east-1.amazonaws.com/"), true);
+  assert.equal(allowed("https://someone-else.s3.us-east-1.amazonaws.com/"), false);
 });

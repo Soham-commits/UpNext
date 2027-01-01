@@ -397,7 +397,13 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
         run.touched = Date.now();
         if (field.type === "file") await settled(run);
       }
-      const raw = await run.browser.read();
+      let raw = await run.browser.read();
+      // The send button comes back once the résumé has finished uploading.
+      for (let i = 0; i < 24 && policy.mode === "submit" && raw.fields.length && !raw.canReview; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        assertActive(run);
+        raw = await run.browser.read();
+      }
       const fields = fieldPlan(raw, profile, run.completed);
       run.phase = "manual";
       run.revision++;
