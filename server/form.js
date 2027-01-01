@@ -376,6 +376,7 @@ export function inspectForm() {
     const required =
       el.required ||
       el.getAttribute("aria-required") === "true" ||
+      (file && !!el.closest('.file-upload[aria-required="true"]')) ||
       /required/i.test(el.labels?.[0]?.className || "") ||
       /[✱*]/.test(raw + question);
     if (!label) {
@@ -438,6 +439,27 @@ export function inspectForm() {
       identity: [...identity, seen[key]],
     });
   }
+  // Greenhouse swaps its upload box for a progress bar, then for the file's name.
+  let uploading = false;
+  for (const box of document.querySelectorAll(".file-upload")) {
+    const id = (box.getAttribute("aria-labelledby") || "").replace(/^upload-label-/, "");
+    if (!/^(?:resume|cv)$/i.test(id) || box.querySelector("input[type=file]")) continue;
+    const current = box.querySelector(".file-upload__filename")?.innerText.trim() || "";
+    if (!current) uploading = true;
+    const next = fields.findIndex(
+      (f) => box.compareDocumentPosition(all[f.n]) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    fields.splice(next < 0 ? fields.length : next, 0, {
+      n: -1,
+      type: "file",
+      label: "Résumé",
+      required: box.getAttribute("aria-required") === "true",
+      current,
+      uploading: !current,
+      limit: 8000,
+      identity: [id, "", "", null, "Résumé", "file", 1],
+    });
+  }
   // A plain "Send" only counts on the form that asks for an email address.
   const submit = [...document.querySelectorAll("button,input[type=submit]")].flatMap((el, at) => {
     const words = (el.innerText || el.value || "").trim();
@@ -454,7 +476,13 @@ export function inspectForm() {
     /\bby (?:clicking|selecting|submitting|applying)|\bi (?:agree|certify|acknowledge|consent|accept|authorize)\b|\b(?:terms of (?:service|use)|declaration of accuracy)\b/i.test(
       document.body?.innerText || "",
     );
-  return { fields, unsupported, needsConsent, canReview: submit.length === 1, submitAt: submit[0] };
+  return {
+    fields,
+    unsupported,
+    needsConsent,
+    canReview: submit.length === 1 && !uploading,
+    submitAt: submit[0],
+  };
 }
 
 export function identify(field) {

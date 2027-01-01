@@ -461,6 +461,25 @@ const again = (run, options) =>
 const press = (run, view, action, extra) =>
   run.agent.handle("me", "tab", "action", { ...{ action, token: run.view.token, jobId: job.id, confirm: true }, ...{ revision: view.revision, review: view.review }, ...extra });
 
+test("an upload box replaced by the file's name still counts as the résumé", browser, async (t) => {
+  // Greenhouse shows a progress bar, then only the name of the uploaded file.
+  const box = `<div role="group" class="file-upload" aria-labelledby="upload-label-resume" aria-required="true"><div id="upload-label-resume">Resume/CV*</div><div id="slot"><label for="resume">Attach</label><input id="resume" type="file"></div></div>
+<input type="hidden" name="uploaded">`;
+  const script = `<script>
+document.querySelector("#resume").addEventListener("change", (e) => {
+  const name = e.target.files[0].name, slot = document.querySelector("#slot");
+  slot.innerHTML = '<div role="progressbar" class="file-upload__progressbar"></div>';
+  setTimeout(() => { slot.innerHTML = '<div class="file-upload__filename"><p>' + name + '</p><button type="button" aria-label="Remove file"></button></div>'; document.querySelector("[name=uploaded]").value = name; }, 4500);
+});
+</script>`;
+  const html = page().replace('<label>Resume/CV *<input type="file" name="resume" required></label>', box) + script;
+  const { view, submit, sent } = await apply(t, { html });
+  assert.ok(view.review, view.message);
+  const result = await submit();
+  assert.equal(result.confirmed, true);
+  assert.equal(sent[0].uploaded, "cv.pdf");
+});
+
 test("a human check after Submit goes to the person, and their answer sends it once", browser, async (t) => {
   const check = `<script>
 let passed = false;

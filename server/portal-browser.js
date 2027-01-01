@@ -306,6 +306,7 @@ export async function openPortal(targetUrl, options = {}) {
     }
     async function focus(field) {
       attached();
+      if (field.n < 0) return; // An uploaded file has no box to scroll to.
       await locate(field).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     }
     async function forget() {
@@ -374,8 +375,9 @@ export async function openPortal(targetUrl, options = {}) {
       // Count only observable values. Never infer a successful upload.
       // A portal may redraw its upload box, so give a file a moment to settle.
       let after;
-      for (let i = 0; !after; i++)
+      for (let i = 0; !after || (after.uploading && i < 120); i++)
         try {
+          if (after) await page.waitForTimeout(250);
           after = await inspect(identify(field));
         } catch (e) {
           if (field.type !== "file" || e.status !== 409 || i === 12) throw e;
@@ -500,6 +502,8 @@ export async function openPortal(targetUrl, options = {}) {
         await focus(field).catch(() => {});
         return "The employer still needs “" + (field.question || field.label).slice(0, 90) + "”.";
       }
+      if (!text && page.frames().some((f) => /challenges\.cloudflare\.com/.test(f.url())))
+        return "The employer’s security check didn’t finish, so nothing was sent. Try again, or apply on the employer’s site.";
       return text
         ? "The employer’s form says: “" + text + "”"
         : "The employer still needs some answers. Check the required fields.";
