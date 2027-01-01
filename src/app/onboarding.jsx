@@ -1,4 +1,4 @@
-import { hosted } from "./environment.js";
+import { hosted, signups } from "./environment.js";
 import { useState, useRef, useEffect } from "preact/hooks";
 import {
   ArrowLeft,
@@ -146,7 +146,7 @@ export function Onboarding({ enter, destination, browse, setupPrefs, legacy }) {
   async function next(e) {
     e.preventDefault();
     if (busy || reading) return;
-    if (step === 0) return move(1);
+    if (step === 0) return signups ? move(1) : browse(prefs);
     const issue = profileError(profile);
     if (issue) return error(issue);
     if (step === 2) return setAccess("start");
@@ -187,7 +187,7 @@ export function Onboarding({ enter, destination, browse, setupPrefs, legacy }) {
         }
       >
         <div class="setup-form">
-          <Steps step={step} move={move} />
+          {signups && <Steps step={step} move={move} />}
           <form class="step-inner" key={step} onSubmit={next}>
             <div class="step-title">
               <h1 ref={title} tabIndex="-1">
@@ -319,7 +319,7 @@ export function Onboarding({ enter, destination, browse, setupPrefs, legacy }) {
                 </Button>
               )}
               <Button type="submit" disabled={reading} busy={busy} arrow>
-                {step === 2 ? "Continue to sign-in" : step === 1 ? "Review profile" : "Continue"}
+                {step === 2 ? "Continue to sign-in" : step === 1 ? "Review profile" : signups ? "Continue" : "See jobs"}
               </Button>
             </div>
             {step === 0 ? (

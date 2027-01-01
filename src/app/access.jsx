@@ -1,4 +1,4 @@
-import { hosted } from "./environment.js";
+import { hosted, signups } from "./environment.js";
 import { useState } from "preact/hooks";
 import { LockKeyhole, UserRound, KeyRound } from "lucide-preact";
 import { Modal, Field, ErrorText, Button, useApp } from "./parts.jsx";
@@ -6,7 +6,7 @@ import { api } from "./client.js";
 
 // Credentials never enter a profile, résumé, saved search or exported JSON.
 export function Access({ close, enter, initial = "login", data, file, reason, legacy }) {
-  const [mode, setMode] = useState(initial);
+  const [mode, setMode] = useState(signups || initial !== "start" ? initial : "login");
   const [username, setName] = useState(""),
     [password, setPassword] = useState("");
   const [code, setCode] = useState(""),
@@ -61,6 +61,19 @@ export function Access({ close, enter, initial = "login", data, file, reason, le
                 ? "Sign in to the profile you created on this site. Local profiles stay on your computer."
                 : "Sign in to your local UpNext profile."}
         </p>
+        {!signups && mode === "login" && (
+          <p class="hint">
+            This site is private.{" "}
+            <a
+              href="https://github.com/Soham-commits/UpNext"
+              target="_blank"
+              rel="noreferrer"
+              style={{ textDecoration: "underline" }}
+            >
+              Run your own copy
+            </a>
+          </p>
+        )}
         {mode === "code" ? (
           <Field
             label="Access code"
@@ -126,7 +139,7 @@ export function Access({ close, enter, initial = "login", data, file, reason, le
             >
               {mode === "login" ? "Use an access code" : "Sign in instead"}
             </button>
-            {mode !== "start" && (
+            {signups && mode !== "start" && (
               <button type="button" class="text-link" disabled={busy} onClick={() => switchMode("start")}>
                 Create a profile
               </button>

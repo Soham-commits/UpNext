@@ -118,7 +118,7 @@ export function SwipeSettings({ close, start }) {
             <p class="muted swipe-disclosure">
               Only for the cards you choose. Keep swiping while UpNext fills the forms. If one gets stuck,
               it asks you, then carries on once you give control back.
-              {hosted ? " If you close the tab, the rest continue within about 45 minutes." : ""}
+              {hosted ? " If you close the tab, the rest continue within about 30 minutes." : ""}
             </p>
             <CheckField checked={allowed} onChange={consent}>
               When I swipe right or tap Apply on a card, UpNext may share my contact details, approved

@@ -27,6 +27,7 @@ export function cloudApi({
   agentFactory,
   makeMail,
   askModel,
+  signups = process.env.VITE_UPNEXT_PRIVATE !== "1",
 } = {}) {
   const vault = accountVault(secret, storage);
   const limits = new Map();
@@ -97,6 +98,8 @@ export function cloudApi({
       if (!path || !/^[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)?$/.test(path))
         throw new Problem("Unknown route.", 404);
       req.url = "/api/" + path;
+      if (path === "start" && !signups)
+        throw new Problem("This site is private. Sign in, or run your own copy of UpNext.", 403);
       const body = await bodyOf(req);
       const id = vault.namespace(path, req.headers, body);
       const address = req.headers["x-vercel-forwarded-for"] || req.socket?.remoteAddress || "local";

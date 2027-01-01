@@ -23,7 +23,7 @@
   },
   "schedules": {
     "routines": {
-      "schedule": "*/30 * * * *",
+      "schedule": "*/15 * * * *",
       "function": "api/routines"
     }
   },

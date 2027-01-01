@@ -827,7 +827,7 @@ export function Routines() {
             <p>Routines run on the UpNext server. You can close this tab.</p>
             <p class="hint">
               {hosted
-                ? "Your computer and phone can be off. A search starts within about 45 minutes of the time you choose."
+                ? "Your computer and phone can be off. A search starts within about 30 minutes of the time you choose."
                 : ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
                   ? "This server is on your computer. It must stay awake and running. Use an always-on host for searches while your device is off."
                   : "Searches can continue while your device is off if the host stays online."}

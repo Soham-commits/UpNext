@@ -364,3 +364,24 @@ test("a routine applies, and email goes out, with everyone signed out", { timeou
   assert.ok(data.tracks.length === 6 && data.tracks.every((track) => track.stage === "Saved"));
   assert.match(data.routines[0].note, /Turn on Auto apply/);
 });
+
+test("a private site keeps its profiles and refuses new ones", async (t) => {
+  const storage = memory();
+  const open = await site(t, { storage });
+  const { user } = await open.person("owner", { role: "Analyst" });
+  const service = cloudApi({ secret: "ab".repeat(32), readBoard, storage, signups: false });
+  const server = createServer((req, res) => service.handle(req, res)).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => (server.close(), service.close()));
+  const send = (path, username) =>
+    fetch("http://127.0.0.1:" + server.address().port + "/api/" + path, {
+      method: "POST",
+      headers: { "x-upnext": "workspace", "content-type": "application/json" },
+      body: JSON.stringify({ username, password: "Private offline test profile", data: {} }),
+    });
+  assert.equal((await send("start", "stranger")).status, 403);
+  assert.equal((await send("login", "stranger")).status, 401);
+  const back = await send("login", "owner");
+  assert.equal(back.status, 200);
+  assert.equal((await back.json()).id, user.id);
+});
