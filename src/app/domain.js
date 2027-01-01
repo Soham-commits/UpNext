@@ -710,25 +710,25 @@ export const commonQuestions = [
     id: "company",
     question: "Current company",
     placeholder: "Your employer or college",
-    test: /^(?:(?:current|present|most recent|current or most recent) (?:company|employer|organi[sz]ation)(?: name)?|company name)$/,
+    test: /^(?:(?:name of )?(?:your )?(?:current|present|most recent|current (?:or )?(?:most recent|previous|last)) (?:company|employer|organi[sz]ation|firm)(?: is)?(?: name)?(?: you (?:re|are) part of)?|company name)$/,
   },
   {
     id: "title",
     question: "Current job title",
     placeholder: "Student, Sales manager…",
-    test: /^(?:current|present|most recent|current or most recent) (?:job )?(?:title|role|designation|position)$/,
+    test: /^(?:your )?(?:current|present|most recent|current (?:or )?(?:most recent|previous|last)) (?:job )?(?:title|role|designation|position)$/,
   },
   {
     id: "notice",
     question: "Notice period",
     placeholder: "Immediate, 30 days…",
-    test: /^(?:what is your |your )?(?:current (?:company )?|official )?notice period(?: with your current (?:employer|company))?(?: (?:in|number of) days| days)?$/,
+    test: /^(?:what is your |your )?(?:current (?:company )?|official )?notice period(?: with your current (?:employer|company))?(?: (?:in|number of) days| days)?$|^how (?:many days|long) is your (?:current |official )?notice period$/,
   },
   {
     id: "start",
     question: "Earliest start date",
     placeholder: "Immediately, 1 August…",
-    test: /^(?:what is your |your )?(?:earliest |expected |preferred )?(?:possible )?start date$|^(?:when|how soon) (?:can|could|would|are) you (?:be )?(?:able to |available to )?(?:start|join)(?: work(?:ing)?)?$/,
+    test: /^(?:what is |please (?:indicate|mention|share) )?(?:your )?(?:earliest |expected |preferred |tentative )?(?:possible |available )?(?:start|joining) date(?: or notice period(?: required)?)?$|^(?:when|how soon) (?:can|could|would|are) you (?:be )?(?:able to |available to )?(?:start|join)(?: (?:us|work(?:ing)?))?$/,
   },
   {
     id: "pin",
@@ -740,19 +740,21 @@ export const commonQuestions = [
     id: "years",
     question: "Total years of experience",
     placeholder: "0, 2, 10…",
-    test: /^(?:how many )?(?:total )?(?:years of (?:total |relevant |professional |work )?experience|(?:total |relevant |work )*experience in years)(?: do you have)?$/,
+    test: /^(?:how many |what (?:is|are) your |your )?(?:total )?(?:(?:number of )?years of (?:total |relevant |professional |work )*experience|(?:total |relevant |work )*experience in years)(?: do you have)?$/,
   },
   {
     id: "ctc",
     question: "Current CTC",
     placeholder: "6 LPA",
-    test: /^(?:what is your |your )?(?:current|present) (?:annual )?(?:ctc|salary|compensation)(?: current cost to company)?(?: in inr| in lpa| lpa| inr)?$/,
+    amount: true,
+    test: /^(?!(?:are|is|do|does|did|have|would|will|can|if|why)\b)(?!.*\b(?:expect\w*|desired|target|next|hike|notice)\b)(?=.*\b(?:current|present|last|previous)\b).*\b(?:ctc|salary|compensation|remuneration)\b/,
   },
   {
     id: "expected",
     question: "Expected CTC",
     placeholder: "8 LPA",
-    test: /^(?:what (?:is|are) your |your )?(?:(?:expected|desired) (?:annual )?(?:ctc|salary|compensation)|(?:salary|compensation|ctc) expectations?)(?: expected cost to company)?(?: in inr| in lpa| lpa| inr)?$/,
+    amount: true,
+    test: /^(?!(?:are|is|do|does|did|have|would|will|can|if|why)\b)(?!.*\b(?:current|present|last|previous|notice|minimum|below|hike)\b)(?=.*\b(?:expect\w*|desired|target)\b).*\b(?:ctc|salary|compensation|remuneration)\b/,
   },
   {
     id: "source",
@@ -765,14 +767,15 @@ export const commonQuestions = [
     question: "Have you worked for an employer you’re applying to?",
     options: [["No", "No, unless my profile names them"]],
     employer: true,
-    test: /^(?:have you (?:ever |previously )*(?:worked|been employed) (?:at|for|by)|are you a (?:current|former|previous)(?: or (?:current|former|previous))? employee (?:of|at)) (?:.+)$/,
+    test: /^(?:(?:do you currently or |are you currently or )?have you (?:ever |previously )*(?:worked|been employed) (?:at|for|by)|are you a (?:current|former|previous)(?: or (?:current|former|previous))? employee (?:of|at)) (?:.+)$/,
   },
   {
     id: "authorized",
     question: "Can you legally work in the country you live in?",
     options: yesNo,
     local: true,
-    test: /^(?!.*\b(?:sponsor\w*|not|without|unable)\b).*\b(?:authori[sz]ed|eligible|right|permitted|able) to work\b/,
+    // "Able to work from our office" is about commuting, never about permission.
+    test: /^(?!.*\b(?:sponsor\w*|not|without|unable|office|onsite|on site|hybrid|remote\w*|days?|week\w*|shifts?|hours?|nights?)\b).*\b(?:(?:authori[sz]ed|eligible|right|permitted) to work|legally (?:able|allowed) to work)\b/,
   },
   {
     id: "sponsorship",
@@ -780,6 +783,62 @@ export const commonQuestions = [
     options: yesNo,
     local: true,
     test: /^(?!.*\b(?:without|not require|authori[sz]ed|eligible)\b).*\b(?:require|need)\b.*\bsponsorship\b/,
+  },
+  {
+    id: "college",
+    question: "College or university",
+    placeholder: "Name of your college",
+    test: /^(?:(?:name of )?(?:your )?(?:graduation |undergraduate |current )?(?:college|university|institute|school)(?: (?:or )?(?:college|university|institute))?(?: name)?|campus (?:details|name))$/,
+  },
+  {
+    id: "degree",
+    question: "Degree",
+    placeholder: "B.Tech Computer Engineering",
+    test: /^(?:(?:what is )?(?:your )?(?:highest |current )?(?:level of )?(?:degree|qualification|education(?:al)? qualification)s?)$/,
+  },
+  {
+    id: "graduation",
+    question: "Graduation year",
+    placeholder: "2027",
+    test: /^(?:what is )?(?:your )?(?:expected )?(?:graduation year|year of (?:graduation|passing)|passing (?:out )?year|graduating year)$/,
+  },
+  {
+    id: "relocate",
+    question: "Would you relocate for a job?",
+    options: yesNo,
+    test: /^(?!.*\b(?:assistance|package|support|not)\b).*\b(?:willing|open|able|ready|comfortable|ok|okay|prepared|would you)\b.*\brelocat\w*/,
+  },
+  {
+    id: "office",
+    question: "Can you work from an office?",
+    options: yesNo,
+    office: true,
+    test: /^(?!.*\b(?:relocat\w*|why|how|not|nights?|shifts?|travel\w*)\b)(?=.*\b(?:comfortable|willing|able|open|ok|okay|available|commit|can you)\b).*\b(?:office|onsite|on site|in person|hybrid)\b/,
+  },
+  {
+    id: "relatives",
+    question: "Do you have family working at companies you apply to?",
+    options: [["No", "No"]],
+    test: /\b(?:relatives?|family members?)\b.*\b(?:employed|work\w*|relationships?|at|by)\b/,
+  },
+  {
+    id: "restricted",
+    question: "Does a non-compete or other job agreement limit you?",
+    options: yesNo,
+    test: /^(?:are|do|have)\b.*\b(?:non competes?|noncompetes?|post employment restrictions?|restrictive covenants?)\b/,
+  },
+  {
+    id: "adult",
+    question: "Are you 18 or older?",
+    options: yesNo,
+    test: /^(?:are you|i am)\b.*\b18\b.*\b(?:age|old|older|over|above)\b|^are you (?:over|above|at least) 18$/,
+  },
+  {
+    id: "gender",
+    question: "Gender, only when a form requires it",
+    options: ["Male", "Female", "Non-binary"],
+    needed: true,
+    test: /^(?:what is )?(?:your )?gender(?: identity)?(?: select one)?$/,
   },
 ];
 const abroad =
@@ -791,7 +850,39 @@ export function workedFor(profile, company) {
   const past = normalized([profile.experience, profile.summary, current].map(trim).join(" "));
   return !!employer && past.includes(employer);
 }
-export function commonAnswer(label, profile) {
+// Rupees a year, when the words are clear. "8 LPA" and "8,00,000" are equal.
+function rupees(answer) {
+  const found = /^(?:inr|rs\.?|₹)?\s*([\d,]+(?:\.\d+)?)\s*(lpa|lakhs?(?: per annum| p\.?a\.?)?|lacs?|l|cr|crores?)?\.?$/i.exec(
+    trim(answer),
+  );
+  if (!found) return /^(?:none|nil|na|n\/a|not applicable|fresher)$/i.test(trim(answer)) ? 0 : NaN;
+  const n = Number(found[1].replaceAll(",", ""));
+  if (found[2]) return Math.round(n * (/^c/i.test(found[2]) ? 1e7 : 1e5));
+  return n === 0 || n >= 10_000 ? n : NaN;
+}
+function days(answer) {
+  const text = normalized(answer);
+  if (/^(?:immediate(?:ly)?|now|none|nil|no notice(?: period)?|0)\b/.test(text)) return 0;
+  const found = /^(\d{1,3})(?: (days?|weeks?|months?))?$/.exec(text);
+  return found ? found[1] * ({ w: 7, m: 30 }[found[2]?.[0]] || 1) : NaN;
+}
+// The same answer in the unit this question asks for. Returns nothing when it
+// can't be converted for certain, so the person is asked instead.
+function inUnits(q, text, answer, number) {
+  const say = (n) => (Number.isFinite(n) ? String(n) : "");
+  if (q.id === "notice") return number || /\bdays\b/.test(text) ? say(days(answer)) : answer;
+  if (q.id === "years" && number) return say(Number(answer.match(/^\d+(?:\.\d+)?/)?.[0] ?? NaN));
+  if (!q.amount) return answer;
+  if (/\b(?:usd|dollars?|eur|euros?|gbp|pounds?|sgd|aed)\b/.test(text)) return "";
+  const yearly = rupees(answer);
+  // A split into fixed pay, bonus and shares isn't something a total answers.
+  if (q.id === "ctc" && yearly !== 0 && /\b(?:break ?up|breakdown|fixed|variable|esops?|separately)\b/.test(text))
+    return "";
+  if (/\b(?:monthly|per month|in hand)\b/.test(text)) return say(Math.round(yearly / 12));
+  if (/\b(?:lpa|lakhs?|lacs?)\b/.test(text)) return say(yearly / 1e5);
+  return number || /\b(?:inr|rupees?|rs)\b/.test(text) ? say(yearly) : answer;
+}
+export function commonAnswer(label, profile, { number = false, required = true } = {}) {
   const text = normalized(label.replace(/[’']s\b/g, " is"));
   const found = commonQuestions.filter((q) => q.test.test(text));
   if (found.length !== 1) return "";
@@ -809,7 +900,16 @@ export function commonAnswer(label, profile) {
     if (employer.length < 3 || !(" " + text + " ").includes(" " + employer + " ")) return "";
     if (workedFor(profile, employer)) return "";
   }
-  return saved(q.id);
+  if (q.needed && !required) return "";
+  let answer = saved(q.id);
+  // Someone free to start at once has no notice to serve, and the reverse.
+  if (!answer && q.id === "start" && days(saved("notice")) === 0) answer = "Immediately";
+  if (!answer && q.id === "notice" && days(saved("start")) === 0) answer = "Immediate";
+  // "Based in Pune or open to moving?" isn't settled by not wanting to move.
+  if (q.id === "relocate" && answer === "No" && /\b(?:based|located|live|living)\b/.test(text)) return "";
+  // An office in another city also means moving there.
+  if (q.office && answer === "Yes" && !profile.near && saved("relocate") !== "Yes") return "";
+  return answer && inUnits(q, text, answer, number);
 }
 export const blank = (profile = {}, prefs = {}) => ({
   profile: { ...initialProfile, ...profile },

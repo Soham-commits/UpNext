@@ -1,5 +1,5 @@
 import { Problem } from "./sources.js";
-import { controls, inspectForm, identify } from "./form.js";
+import { controls, inspectForm, identify, agrees, sameChoice } from "./form.js";
 import { normalized } from "../src/app/domain.js";
 
 // Public ATS forms and the assets those portals use. No access to another
@@ -23,7 +23,14 @@ const assets = new Set([
   "challenges.cloudflare.com",
 ]);
 export const portalHosts = (target) => [
-  ...new Set([target.hostname, ...assets, "hcaptcha.com", "*.hcaptcha.com", "*.cdn.greenhouse.io"]),
+  ...new Set([
+    target.hostname,
+    ...assets,
+    "hcaptcha.com",
+    "*.hcaptcha.com",
+    "*.cdn.greenhouse.io",
+    "*.recruiteecdn.com",
+  ]),
 ];
 function samePosting(target, url) {
   if (
@@ -49,7 +56,7 @@ export function allowedRequest(target, url, main = false, finishing = false) {
     url.origin === target.origin ||
     assets.has(url.hostname) ||
     /(^|\.)hcaptcha\.com$/.test(url.hostname) ||
-    /\.cdn\.greenhouse\.io$/.test(url.hostname)
+    /\.cdn\.greenhouse\.io$|\.recruiteecdn\.com$/.test(url.hostname)
   );
 }
 
@@ -86,6 +93,17 @@ async function launchBrowser(headless) {
   throw new Problem("Install Chrome or Edge to see the live form here, or use the employer link.", 503);
 }
 
+// Lever lists places as plain blocks, ending in a three-letter country.
+const menuItems = "[role=option]:visible, .dropdown-location:visible";
+const countries = {
+  ind: "india",
+  usa: "united states",
+  gbr: "united kingdom",
+  sgp: "singapore",
+  can: "canada",
+};
+const placeName = (text) =>
+  normalized(withoutCode(text)).replace(/ (ind|usa|gbr|sgp|can)$/, (_, code) => " " + countries[code]);
 // Dialling codes sit beside a country's name.
 const withoutCode = (text) => text.replace(/\s*\(?\+\d[\d\s-]*\)?\s*$/, "");
 export async function openPortal(targetUrl, options = {}) {
@@ -258,7 +276,12 @@ export async function openPortal(targetUrl, options = {}) {
         } else if (field.type === "select-one") {
           await handle.selectOption({ value });
         } else if (field.type === "checkbox" || field.type === "radio") {
-          await handle.setChecked(value);
+          // A styled choice is clicked through its label, like a person would.
+          if (await handle.isVisible()) await handle.setChecked(value);
+          else {
+            const label = await handle.evaluateHandle((el) => el.labels?.[0] || el);
+            await label.click();
+          }
         } else {
           await handle.fill(value);
         }
@@ -275,7 +298,10 @@ export async function openPortal(targetUrl, options = {}) {
           if (field.type !== "file" || e.status !== 409 || i === 12) throw e;
           await page.waitForTimeout(250);
         }
-      if (after.current !== (file?.name ?? value))
+      const kept =
+        after.current === (file?.name ?? value) ||
+        (field.type === "tel" && !!value && agrees(after, { value }));
+      if (!kept)
         throw new Problem("The portal didn’t retain that value. Check the form before retrying.", 409);
       return after.current;
     }
@@ -283,16 +309,24 @@ export async function openPortal(targetUrl, options = {}) {
     // thing. "Pune, India" can settle on "Pune, Maharashtra, India".
     async function choose(handle, answer) {
       const words = answer.split(",").map(normalized).filter(Boolean);
-      const menu = page.locator("[role=option]:visible");
+      const menu = page.locator(menuItems);
+      if (!words.length) {
+        await handle.fill("");
+        await page.keyboard.press("Escape").catch(() => {});
+        return "";
+      }
       let label;
       await handle.click();
       await handle.fill(answer.split(",")[0].trim());
+      const yesNo = /^(?:yes|no)$/i.test(answer.trim());
       for (let i = 0; i < 16 && !label; i++) {
         await page.waitForTimeout(250);
-        const options = (await menu.allInnerTexts()).map((text) => ({
-          text,
-          name: normalized(withoutCode(text)),
-        }));
+        const options = (await menu.allInnerTexts()).map((text) => ({ text, name: placeName(text) }));
+        // Some menus listen for key presses, or hide "I have never…" from "No".
+        if (i === 5 && !options.length) {
+          await handle.fill("");
+          if (!yesNo) await handle.type(answer.split(",")[0].trim(), { delay: 30 });
+        }
         const exact = options.filter((o) => o.name === normalized(answer));
         const near = options.filter(
           (o) =>
@@ -300,7 +334,13 @@ export async function openPortal(targetUrl, options = {}) {
             o.name.startsWith(words[0] + " ") &&
             words.every((word) => (" " + o.name + " ").includes(" " + word + " ")),
         );
-        const found = exact[0] || near[0];
+        const same =
+          yesNo &&
+          sameChoice(
+            options.map((o) => o.text),
+            answer,
+          );
+        const found = exact[0] || near[0] || (same && options.find((o) => o.text === same));
         if (found) {
           label = found.text;
           await menu.nth(options.indexOf(found)).click();
@@ -327,7 +367,7 @@ export async function openPortal(targetUrl, options = {}) {
     async function choices(field) {
       await focus(field);
       const input = locate(field);
-      const menu = page.locator("[role=option]:visible");
+      const menu = page.locator(menuItems);
       try {
         await input.click();
         for (let i = 0; i < 6; i++) {
@@ -344,19 +384,21 @@ export async function openPortal(targetUrl, options = {}) {
         await page.keyboard.press("Escape").catch(() => {});
       }
     }
-    const button = () => page.getByRole("button", { name: /^submit (?:my |your )?application$/i });
+    // The one button that sends this form, as the same reading of the page found it.
+    const buttonIn = (state) => page.locator("button,input[type=submit]").nth(state.submitAt);
     async function review() {
       const state = await read();
-      if (state.blocked || !state.canReview || (await button().count()) !== 1)
+      if (state.blocked || !state.canReview)
         throw new Problem("Finish this step in the employer’s application window.");
-      if (!(await button().evaluate((el) => !el.form || el.form.checkValidity()))) {
+      const button = buttonIn(state);
+      if (!(await button.evaluate((el) => !el.form || el.form.checkValidity()))) {
         const invalid = page
           .locator("input:invalid:visible,select:invalid:visible,textarea:invalid:visible")
           .first();
         if (await invalid.count()) await invalid.scrollIntoViewIfNeeded();
         throw new Problem("The employer still needs some answers. Check the required fields.");
       }
-      await button().evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await button.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     }
     return {
       close,
@@ -384,18 +426,20 @@ export async function openPortal(targetUrl, options = {}) {
       async submit() {
         // One click after a server-side reservation and a matching review.
         // A failed or ambiguous response is never an instruction to retry.
-        attached();
+        const state = await read();
+        if (state.blocked || !state.canReview) return false;
+        const button = await buttonIn(state).elementHandle();
         finishing = true;
-        await button().click({ timeout: 5000 });
+        await button.click({ timeout: 5000 });
         try {
           await page
             .getByText(
-              /^.{0,60}(?:application (?:has been |was |is )?(?:successfully )?(?:submitted|received)|(?:thank you|thanks) for (?:your application|applying)|we(?: have|[’']ve)? received your application)/i,
+              /^.{0,60}(?:application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)|(?:thank you|thanks) for (?:your application|applying)|we(?: have|[’']ve)? received your application)/i,
             )
             .first()
             .waitFor({ state: "visible", timeout: 12000 });
           attached();
-          return !(await button().isVisible());
+          return !(await button.isVisible().catch(() => false));
         } catch {
           return false;
         }

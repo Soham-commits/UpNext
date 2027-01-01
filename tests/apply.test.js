@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createAgent } from "../server/agent.js";
 import { openPortal } from "../server/portal-browser.js";
-import { suggestion } from "../server/form.js";
+import { sameChoice, suggestion } from "../server/form.js";
 import { asJob } from "../server/sources.js";
-import { blank, makeTrack } from "../src/app/domain.js";
+import { blank, commonAnswer, makeTrack } from "../src/app/domain.js";
 
 const posting = {
   title: "Finance Intern",
@@ -68,7 +68,7 @@ document.querySelector("form").addEventListener("submit", (e) => {
 });
 </script>`;
 
-async function apply(t, { extra, policy = {}, profile = person } = {}) {
+async function apply(t, { extra, policy = {}, profile = person, html = page(extra) } = {}) {
   const sent = [];
   let claimed = false;
   const store = {
@@ -77,10 +77,11 @@ async function apply(t, { extra, policy = {}, profile = person } = {}) {
     attempted: () => claimed,
     claimApplication: () => !claimed && (claimed = true),
   };
+  let browser;
   const agent = createAgent(store, {
     verified: job,
-    openBrowser: (target, options) =>
-      openPortal(target, {
+    openBrowser: async (target, options) =>
+      (browser = await openPortal(target, {
         ...options,
         headless: true,
         route: async (route) => {
@@ -89,10 +90,10 @@ async function apply(t, { extra, policy = {}, profile = person } = {}) {
             return route.fulfill({ body: "ok" });
           }
           return route.request().isNavigationRequest()
-            ? route.fulfill({ contentType: "text/html", body: page(extra) })
+            ? route.fulfill({ contentType: "text/html", body: html })
             : route.abort();
         },
-      }),
+      })),
   });
   t.after(() => agent.close());
   const view = await agent.prepare("me", "tab", {
@@ -108,7 +109,7 @@ async function apply(t, { extra, policy = {}, profile = person } = {}) {
       jobId: job.id,
       confirm: true,
     });
-  return { view, submit, sent };
+  return { view, submit, sent, agent, browser };
 }
 
 let ready = true;
@@ -195,4 +196,126 @@ test("work permission is only answered for the person's own country, and consent
     "I agree to share my personal data with third parties",
   ])
     assert.equal(box(label), undefined, label);
+});
+
+// Employer sites read the résumé a moment after it arrives and write their own
+// guesses over whatever is already in the form.
+const parser = `
+<label>Phone *<input type="tel" name="phone" required></label>
+<label>Current company *<input name="org" required></label>
+<label>Address<input name="address" value="Mumbai, India"></label>
+<label>GitHub URL<input name="github"></label>
+<label>Current location *<input class="location-input" name="place" required></label><div id="places"></div>
+<script>
+const put = (name, value) => (document.querySelector('[name="' + name + '"]').value = value);
+document.querySelector("[name=resume]").addEventListener("change", () => setTimeout(() => {
+  put("name", "Alex R"); put("email", ""); put("phone", "+915550000011"); put("org", "Old Internship Ltd"); put("github", "github.com/some-project"); put("place", "");
+}, 900));
+document.querySelector("[name=place]").addEventListener("keyup", (e) => {
+  const places = document.querySelector("#places");
+  places.innerHTML = e.target.value ? '<div class="dropdown-location">Pune, Maharashtra, IND</div><div class="dropdown-location">Pune, Oregon, USA</div>' : "";
+  places.firstChild?.addEventListener("click", (c) => { put("place", c.target.innerText); places.innerHTML = ""; });
+});
+</script>`;
+const working = {
+  ...person,
+  phone: "+91 55500 00011",
+  answers: [...answers, { id: "common-company", question: "Current company", answer: "Pune College" }],
+};
+
+test("the profile wins over what an employer's résumé reader guesses", browser, async (t) => {
+  const { view, submit, sent } = await apply(t, { extra: parser, profile: working });
+  assert.ok(view.review, view.message);
+  await submit();
+  assert.equal(sent[0].name, "Alex Rao");
+  assert.equal(sent[0].email, "alex@example.test");
+  assert.equal(sent[0].phone, "+915550000011");
+  assert.equal(sent[0].org, "Pune College");
+  assert.equal(sent[0].github, "");
+  assert.equal(sent[0].address, "");
+  assert.equal(sent[0].place, "Pune, Maharashtra, IND");
+});
+
+test("a guess the profile can't confirm is asked about, never sent", browser, async (t) => {
+  const { view, sent } = await apply(t, { extra: parser, profile: { ...working, answers } });
+  assert.equal(view.review, undefined);
+  assert.match(view.message, /Current company/);
+  assert.equal(sent.length, 0);
+});
+
+test("what someone changed or cleared while in control stays that way", browser, async (t) => {
+  const extra = `<label>GitHub URL<input name="github"></label><label>Why us? *<textarea name="why" required></textarea></label>`;
+  const profile = { ...person, github: "https://github.com/alexrao" };
+  const { view, agent, browser: portal } = await apply(t, { extra, profile });
+  assert.match(view.message, /Why us/);
+  const field = async (label) => (await portal.read()).fields.find((f) => f.label === label);
+  await portal.write(await field("Full name"), "Alexander Rao");
+  await portal.write(await field("GitHub URL"), "");
+  await portal.write(await field("Why us?"), "I know the team.");
+  await agent.resume("me", "tab", {
+    jobId: job.id,
+    token: view.token,
+    reviewed: true,
+    policy: { mode: "submit", document: "cv", terms: true },
+  });
+  assert.equal((await field("Full name")).current, "Alexander Rao");
+  assert.equal((await field("GitHub URL")).current, "");
+  assert.equal((await field("Why us?")).current, "I know the team.");
+});
+
+test("styled choices, a dialling code and a plain Send button are all handled", browser, async (t) => {
+  const radio = (name, id, value) =>
+    `<div><input type="radio" required name="${name}" id="${id}" value="${value}" style="position:absolute;opacity:0;width:0;height:0"><label for="${id}"><span></span><span>${value}</span></label></div>`;
+  const html = `<!doctype html><meta charset="utf-8"><button type="submit">Share job</button><form>
+<label>Full name *<input name="name" required></label><label>Email address *<input type="email" name="email" required></label>
+<label>Phone number *<input type="tel" name="phone" value="+91" required></label>
+<label>CV or resume *<input type="file" name="resume" required></label>
+<section><div><p>Would you be willing to relocate to Bengaluru?</p></div><div>${radio("q1", "a", "Yes")}${radio("q1", "b", "No")}</div></section>
+<section><div><p>Have you ever worked at Rubrik?</p></div><div>${radio("q2", "c", "I have worked here")}${radio("q2", "d", "No, I have never worked here")}</div></section>
+<button type="submit">Send</button></form><script>
+document.querySelector("form").addEventListener("submit", (e) => { e.preventDefault();
+  fetch("/sent", { method: "POST", body: JSON.stringify({ phone: document.querySelector("[name=phone]").value, chosen: [...document.querySelectorAll(":checked")].map((i) => i.id) }) });
+  document.body.innerHTML = "<h1>Your application has been sent</h1>"; });
+</script>`;
+  const profile = {
+    ...person,
+    phone: "+91 55500 00011",
+    answers: [...answers, { id: "common-relocate", answer: "Yes" }, { id: "common-former", answer: "No" }],
+  };
+  const { view, submit, sent } = await apply(t, { html, profile });
+  assert.ok(view.review, view.message);
+  assert.equal((await submit()).confirmed, true);
+  assert.deepEqual(sent, [{ phone: "+91 55500 00011", chosen: ["a", "d"] }]);
+});
+
+test("common answers fit the unit asked for, and are left open when they can't", () => {
+  const ask = (answers, question, options, profile) =>
+    commonAnswer(
+      question,
+      { ...profile, answers: Object.entries(answers).map(([id, answer]) => ({ id: "common-" + id, answer })) },
+      options,
+    );
+  const pay = { expected: "8 LPA", ctc: "6,00,000" };
+  assert.equal(ask(pay, "Expected CTC (in LPA)"), "8");
+  assert.equal(ask(pay, "Current/Previous CTC (in LPA) - e.g. write 3.6"), "6");
+  assert.equal(ask(pay, "What is your Expected compensation (INR)?"), "800000");
+  assert.equal(ask(pay, 'Please mention your current/last drawn "monthly" CTC'), "50000");
+  assert.equal(ask(pay, "What is your current CTC? Please mention fixed and variable separately."), "");
+  assert.equal(ask(pay, "Expected salary in USD"), "");
+  assert.equal(ask({ expected: "Negotiable" }, "Expected CTC (in LPA)"), "");
+  assert.equal(ask(pay, "Are you comfortable with a target salary of 5 LPA?"), "");
+  assert.equal(ask({ ctc: "0" }, "Current Compensation - mention breakup of Fixed + Variable"), "0");
+  assert.equal(ask({ notice: "1 month" }, "How many days is your notice period?"), "30");
+  assert.equal(ask({ notice: "Immediate" }, "Notice Period (In days)"), "0");
+  assert.equal(ask({ notice: "Immediate" }, "What is your earliest joining date?"), "Immediately");
+  const office = "Are you comfortable working from our Bangalore office 5 days a week?";
+  assert.equal(ask({ office: "Yes" }, office), "");
+  assert.equal(ask({ office: "Yes", relocate: "Yes" }, office), "Yes");
+  assert.equal(ask({ office: "Yes" }, office, {}, { near: true }), "Yes");
+  assert.equal(ask({ authorized: "Yes" }, "Are you able to work from our Bangalore office?"), "");
+  assert.equal(ask({ relocate: "No" }, "Are you based in Pune or willing to relocate?"), "");
+  assert.equal(ask({ gender: "Male" }, "Gender", { required: false }), "");
+  assert.equal(ask({ gender: "Male" }, "Gender"), "Male");
+  assert.equal(sameChoice(["I have never been employed by X", "I was previously employed by X"], "No"), "I have never been employed by X");
+  assert.equal(sameChoice(["Yes, I already live there", "No"], "Yes"), undefined);
 });

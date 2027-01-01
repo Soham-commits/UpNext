@@ -4,6 +4,9 @@ import { commonAnswer, normalized, trim } from "../src/app/domain.js";
 const contacts = new Map([
   ["name", "name"],
   ["full name", "name"],
+  ["legal name", "name"],
+  ["full legal name", "name"],
+  ["candidate name", "name"],
   ["first and last name", "name"],
   ["your name", "name"],
   ["first name", "first"],
@@ -42,6 +45,10 @@ const contacts = new Map([
   ["portfolio url", "website"],
   ["personal website", "website"],
 ]);
+// Other ways of asking where someone lives now.
+const home =
+  /^(?:please (?:mention|share|enter|specify) )?(?:what is )?(?:your )?(?:current )?(?:city|location|place) (?:city |district |and |or )?(?:state|city|district)$|^(?:what is |please (?:mention|share|enter) )(?:your )?(?:current )?(?:city|location)$|^(?:where|which city) (?:are|do) you (?:currently )?(?:based|located|live|living|reside|residing)(?: in| at| currently)?$/;
+const contactFor = (label) => contacts.get(label) || (home.test(label) ? "city" : undefined);
 const resume =
   /^(?:your )?(?:attach |upload )?(?:resume(?: (?:or )?cv)?|cv(?: (?:or )?resume)?|curriculum vitae)$/;
 const reserved =
@@ -54,12 +61,32 @@ const choice =
 const terms =
   /^(?=.*\b(?:privacy|personal data|personal information|data protection|terms|accurate|true and (?:correct|complete))\b)(?=.*\b(?:agree|consent|acknowledge|certify|confirm|accept|read)\b)(?!.*\b(?:whatsapp|sms|text messages?|marketing|newsletters?|alerts?|talent|community|future|nda|non disclosure|arbitration|background|sign|signature|initials|demographic|record(?:ed|ing)?|share|third part(?:y|ies)|not)\b)/;
 const picks = ["radio", "select-one", "combobox"];
+// "No, I have never worked here" is the same answer as "No".
+const affirms =
+  /^(?:yes|i (?:agree|accept|acknowledge|consent|confirm)|agree|accept|acknowledge|confirm|i have read)\b/;
+const denies = /^(?:no\b|i have never\b|never\b|i do not\b)/;
+export function sameChoice(options, answer) {
+  const wanted = normalized(answer);
+  const exact = options.filter((o) => normalized(o) === wanted);
+  if (exact.length) return exact[0];
+  const rule = { yes: affirms, no: denies }[wanted];
+  // An option that adds a fact or a condition is a different answer.
+  const more = /\b(?:but|if|already|based|live|living|located|only|with|without|except|after)\b/;
+  const near = rule ? options.filter((o) => rule.test(normalized(o))) : [];
+  if (near.some((o) => more.test(normalized(o)))) return;
+  return near.length === 1 ? near[0] : undefined;
+}
 function pick(field, answer) {
   const wanted = normalized(answer);
   if (field.type === "combobox") return { value: trim(answer), text: trim(answer) };
-  if (field.type === "radio")
-    return normalized(field.option) === wanted ? { value: true, text: trim(field.option) } : undefined;
-  const found = field.options?.filter((o) => normalized(o.label) === wanted);
+  if (field.type === "radio") {
+    const same = field.choices?.length ? sameChoice(field.choices, answer) : field.option;
+    return same === field.option && (field.choices?.length || normalized(same) === wanted)
+      ? { value: true, text: trim(field.option) }
+      : undefined;
+  }
+  const label = sameChoice(field.options?.map((o) => o.label) || [], answer);
+  const found = field.options?.filter((o) => o.label === label);
   return found?.length === 1 ? { value: found[0].value, text: found[0].label } : undefined;
 }
 export const reusable = (field) => {
@@ -68,7 +95,7 @@ export const reusable = (field) => {
     !!label &&
     !["file", "checkbox"].includes(field.type) &&
     (field.type !== "radio" || !!field.question) &&
-    !contacts.has(label) &&
+    !contactFor(label) &&
     !reserved.test(label) &&
     !choice.test(label)
   );
@@ -103,9 +130,16 @@ export function suggestion(field, profile) {
     return profile.terms && field.required && terms.test(normalized(field.label))
       ? { source: "Accepted terms", value: true, text: "Accept" }
       : undefined;
-  const common = commonAnswer(asked, profile);
-  if (picks.includes(field.type) || (common && ["text", "textarea"].includes(field.type))) {
-    const city = field.type === "combobox" && contacts.get(label) === "city" && trim(profile.city);
+  if (profile.terms && field.required && picks.includes(field.type) && terms.test(label)) {
+    const found = pick(field, "Yes");
+    if (found) return { source: "Accepted terms", ...found };
+  }
+  const common = commonAnswer(asked, profile, {
+    number: field.type === "number",
+    required: field.required,
+  });
+  if (picks.includes(field.type) || (common && ["text", "textarea", "number"].includes(field.type))) {
+    const city = field.type === "combobox" && contactFor(label) === "city" && trim(profile.city);
     const country = commonAnswer("Country", profile);
     const exact =
       !choice.test(label) &&
@@ -120,7 +154,12 @@ export function suggestion(field, profile) {
     return found && { source: city ? "Profile" : "Approved answer", ...found };
   }
   if (choice.test(label) || !["text", "tel", "email", "url", "textarea"].includes(field.type)) return;
-  const contact = contacts.get(label);
+  // Some sites guess an address from where the browser runs.
+  if (label === "address" && field.required && trim(profile.city)) {
+    const country = commonAnswer("Country", profile);
+    return { source: "Profile", value: [trim(profile.city), country].filter(Boolean).join(", ") };
+  }
+  const contact = contactFor(label);
   let value;
   if (contact) {
     if (
@@ -195,6 +234,26 @@ export function inspectForm() {
     }
     return "";
   };
+  // The words above a group of choices, when nothing in the page links them.
+  const above = (el) => {
+    const group = [...document.getElementsByName(el.name)];
+    if (group.length < 2) return "";
+    for (let box = el.parentElement, i = 0; box && box !== document.body && i < 8; i++) {
+      const inside = [...box.querySelectorAll("input:not([type=hidden]), textarea, select")];
+      if (inside.some((other) => !group.includes(other))) return "";
+      if (group.every((one) => inside.includes(one))) {
+        const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) {
+          const { data, parentElement: parent } = walk.currentNode;
+          if (parent.closest("script,style,button")) continue;
+          if (group.some((one) => [...(one.labels || [])].some((l) => l.contains(parent)))) continue;
+          if (/[\p{L}\p{N}]/u.test(data)) return parent.innerText || data;
+        }
+      }
+      box = box.parentElement;
+    }
+    return "";
+  };
   let unsupported = 0;
   for (let n = 0; n < all.length && fields.length < 80; n++) {
     const el = all[n];
@@ -218,15 +277,20 @@ export function inspectForm() {
     )
       continue;
     const file = type === "file";
-    const list = el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") === "list";
+    const list =
+      el.getAttribute("role") === "combobox" ||
+      el.getAttribute("aria-autocomplete") === "list" ||
+      el.matches(".location-input");
+    const choosing = type === "checkbox" || type === "radio";
     // A styled menu turns its search box transparent once an option is chosen.
-    if (!file && !visible(el) && !(list && visible(el.closest('[class*="control"]')))) continue;
+    // A styled choice hides the control and shows only its label.
+    const styled = choosing && visible(el.labels?.[0]);
+    if (!file && !visible(el) && !styled && !(list && visible(el.closest('[class*="control"]')))) continue;
     const by = (el.getAttribute("aria-labelledby") || "")
       .split(" ")
       .map((id) => document.getElementById(id)?.innerText)
       .filter(Boolean)
       .join(" ");
-    const choosing = type === "checkbox" || type === "radio";
     const named = el.getAttribute("aria-label") || by || el.labels?.[0]?.innerText || "";
     const block = el.closest(".application-question")?.innerText || "";
     const raw = named.trim() || choosing ? named : block || (file ? "" : beside(el));
@@ -261,6 +325,7 @@ export function inspectForm() {
       );
       question =
         box?.querySelector("legend")?.innerText || titled || (options.includes(lead.trim()) ? "" : lead);
+      if (!question && el.name) question = above(el);
       label = [question, raw].filter(Boolean).join(" · ");
     }
     label = (label || "").replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim().replace(/:$/, "");
@@ -283,7 +348,9 @@ export function inspectForm() {
       ? el.checked
       : file
         ? el.files?.[0]?.name || ""
-        : (chosen?.innerText.replace(/\s+/g, " ").trim() ?? el.value) || "";
+        : type === "tel" && /^\+\d{1,4}$/.test(el.value.trim())
+          ? "" // Only a dialling code, so the number is still missing.
+          : (chosen?.innerText.replace(/\s+/g, " ").trim() ?? el.value) || "";
     // A stable name for the control, even when others appear above it.
     const identity = [el.id, el.name, el.autocomplete, hasChoice ? el.value : null, label, type];
     const key = JSON.stringify(identity);
@@ -304,6 +371,13 @@ export function inspectForm() {
             question: question.replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim(),
             option: raw.replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim(),
             group: el.name,
+            ...(type === "radio" && el.name
+              ? {
+                  choices: [...document.getElementsByName(el.name)].map((o) =>
+                    (o.labels?.[0]?.innerText || "").replace(/[*✱✳]/g, "").replace(/\s+/g, " ").trim(),
+                  ),
+                }
+              : {}),
             alone: el.required,
           }
         : {}),
@@ -314,17 +388,23 @@ export function inspectForm() {
       identity: [...identity, seen[key]],
     });
   }
-  const submit = [...document.querySelectorAll("button,input[type=submit]")].filter(
-    (el) =>
-      visible(el) &&
+  // A plain "Send" only counts on the form that asks for an email address.
+  const submit = [...document.querySelectorAll("button,input[type=submit]")].flatMap((el, at) => {
+    const words = (el.innerText || el.value || "").trim();
+    return visible(el) &&
       !el.matches(":disabled,[aria-disabled=true]") &&
-      /^submit (?:my |your )?application$/i.test((el.innerText || el.value || "").trim()),
-  );
+      (/^(?:submit|send) (?:my |your )?application$/i.test(words) ||
+        (/^(?:submit|send|apply)$/i.test(words) &&
+          el.type === "submit" &&
+          !!el.form?.querySelector('input[type="email"]')))
+      ? [at]
+      : [];
+  });
   const needsConsent =
     /\bby (?:clicking|selecting|submitting|applying)|\bi (?:agree|certify|acknowledge|consent|accept|authorize)\b|\b(?:terms of (?:service|use)|declaration of accuracy)\b/i.test(
       document.body?.innerText || "",
     );
-  return { fields, unsupported, needsConsent, canReview: submit.length === 1 };
+  return { fields, unsupported, needsConsent, canReview: submit.length === 1, submitAt: submit[0] };
 }
 
 export function identify(field) {
@@ -388,6 +468,44 @@ export function askQuestions(raw) {
     });
   }
   return [...list.values()].slice(0, 30);
+}
+const digits = (s) => String(s).replace(/\D/g, "");
+const address = (s) =>
+  trim(s)
+    .replace(/^https?:\/\/(?:www\.)?|\/$/gi, "")
+    .toLowerCase();
+// Whether what is on the page already says what we would have written.
+export function agrees(field, want, profile) {
+  const now = field.current;
+  if (["select-one", "radio", "checkbox"].includes(field.type)) return now === want.value;
+  if (field.type === "email" || want.value.includes("@"))
+    return trim(now).toLowerCase() === trim(want.value).toLowerCase();
+  const [a, b] = [normalized(now), normalized(want.value)];
+  if ((a && a === b) || address(now) === address(want.value)) return true;
+  if (field.type === "tel")
+    return digits(now).length >= 8 && digits(want.value).endsWith(digits(now).slice(-10));
+  if (field.type !== "combobox") return false;
+  // "Pune, Maharashtra, India" for Pune, or "+91" beside a phone number.
+  const place = normalized(trim(want.value).split(",")[0]);
+  if (/^\+\d/.test(now)) return !!profile?.phone && digits(profile.phone).startsWith(digits(now));
+  return !!place && (a + " ").startsWith(place + " ");
+}
+const typed = ["text", "email", "tel", "url", "textarea", "number"];
+// Employer sites fill in guesses from the résumé or the browser's location.
+// Nobody checked those: keep the ones that match the profile, correct the rest,
+// and empty what the profile says nothing about. A required field that came with
+// the page already filled is the employer's own default, so it stays.
+export function guesses(raw, profile, completed, original = new Map()) {
+  return raw.fields.flatMap((field) => {
+    const id = identify(field);
+    if (!field.current || completed.has(id) || ![...typed, "combobox", "select-one"].includes(field.type))
+      return [];
+    const want = suggestion(field, profile);
+    if (want)
+      return [{ id, field, ...(agrees(field, want, profile) ? { right: true } : { value: want.value }) }];
+    const guessed = !field.required || original.get(id) !== field.current;
+    return guessed && typed.includes(field.type) ? [{ id, field, value: "" }] : [];
+  });
 }
 export function fieldPlan(raw, profile, completed = new Map()) {
   const fields = [];

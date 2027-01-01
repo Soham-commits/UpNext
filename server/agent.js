@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { details, Problem } from "./sources.js";
 import { openPortal } from "./portal-browser.js";
-import { askQuestions, fieldPlan, identify, openQuestions } from "./form.js";
+import { agrees, askQuestions, fieldPlan, guesses, identify, openQuestions } from "./form.js";
 import { matchesLocation } from "../src/app/domain.js";
 import { portalTarget } from "../src/app/portal.js";
 
@@ -53,6 +53,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       given: run.given,
       employer: job?.company,
       local: !!country && matchesLocation(job?.location, country),
+      near: !!profile.city && matchesLocation(job?.location, profile.city),
     };
   }
   function assertActive(run) {
@@ -257,6 +258,22 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     run.revision++;
     return complete(run, { ...options, reviewed }, authorize);
   }
+  // Sites read a résumé for a few seconds after it arrives, then write over the
+  // form. Wait until the page stops changing before trusting anything on it.
+  async function settled(run, longest = 9000, quiet = 1600) {
+    const started = Date.now();
+    let last,
+      since = started;
+    while (Date.now() - started < longest) {
+      const raw = await run.browser.read();
+      assertActive(run);
+      const now = stamp(raw);
+      if (now !== last) [last, since] = [now, Date.now()];
+      else if (Date.now() - since >= quiet) return;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+  const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
   async function complete(run, { policy, answers, reviewed }, authorize) {
     run.busy = true;
     run.paused = false;
@@ -280,10 +297,55 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
         // it now is their answer.
         const seen = await run.browser.read();
         for (const f of fieldPlan(seen, applicant(run), run.completed))
-          if (f.filled) run.completed.set(f.id, f.current);
+          if (f.filled || (run.completed.has(f.id) && !f.required)) run.completed.set(f.id, f.current);
+          else run.completed.delete(f.id);
       }
       const profile = applicant(run);
-      for (let i = 0; i < 40; i++) {
+      const put = async (field, value) => {
+        await authorize();
+        try {
+          const kept = await run.browser.write(field, value);
+          run.completed.set(identify(field), kept ?? value);
+        } catch (e) {
+          assertActive(run);
+          if (!(e instanceof Problem)) throw e;
+        }
+        run.revision++;
+        run.touched = Date.now();
+      };
+      // Put back an answer the site replaced, and correct what it guessed.
+      const mended = new Set();
+      const mend = async (raw) => {
+        const ours = raw.fields.find((f) => {
+          const id = identify(f);
+          return (
+            f.type !== "file" &&
+            run.completed.has(id) &&
+            run.completed.get(id) !== f.current &&
+            !mended.has(id)
+          );
+        });
+        if (ours) {
+          const id = identify(ours);
+          mended.add(id);
+          const value = run.completed.get(id);
+          // The same number with its spaces removed is still the same number.
+          if (ours.current && agrees(ours, { value }, profile)) run.completed.set(id, ours.current);
+          else await put(ours, value);
+          return true;
+        }
+        for (const { id, field, right, value } of guesses(raw, profile, run.completed, run.original)) {
+          if (right) run.completed.set(id, field.current);
+          else if (!mended.has(id)) {
+            mended.add(id);
+            await put(field, value);
+            return true;
+          }
+        }
+        return false;
+      };
+      let quiet = false;
+      for (let i = 0; i < 90; i++) {
         const raw = await run.browser.read();
         assertActive(run);
         if (raw.blocked)
@@ -292,16 +354,29 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
               ? "Sign in on the employer’s site."
               : "Complete the employer’s verification.",
           );
+        run.original ||= new Map(raw.fields.map((f) => [identify(f), f.current]));
         const fields = fieldPlan(raw, profile, run.completed);
-        const field = fields.find(
+        const wanted = fields.filter(
           (f) =>
             !f.filled &&
             !already.has(f.id) &&
+            !run.completed.has(f.id) &&
             (f.suggested ||
               (f.type === "file" && policy.document && /r[eé]sum[eé]|\bcv\b|curriculum/i.test(f.label))),
         );
-        if (!field) break;
-        if (run.completed.has(field.id)) return needs("A field changed. Check your answers.");
+        // The résumé goes first, so the site's own guesses never come last.
+        const field = wanted.find((f) => f.type === "file") || wanted[0];
+        if (!field) {
+          if (await mend(raw)) {
+            quiet = false;
+            continue;
+          }
+          if (quiet) break;
+          await settled(run, 4000, 700);
+          quiet = true;
+          continue;
+        }
+        quiet = false;
         already.add(field.id);
         await authorize();
         try {
@@ -320,6 +395,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
         }
         run.revision++;
         run.touched = Date.now();
+        if (field.type === "file") await settled(run);
       }
       const raw = await run.browser.read();
       const fields = fieldPlan(raw, profile, run.completed);
@@ -348,15 +424,21 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
           questions,
         );
       if (
+        raw.fields.some(
+          (f) => run.completed.has(identify(f)) && run.completed.get(identify(f)) !== f.current,
+        )
+      )
+        return needs("The employer’s site keeps changing an answer. Check the form before it’s sent.");
+      if (
         !raw.canReview ||
         raw.unsupported ||
         fields.some((f) => f.filled && !f.confirmed && ["checkbox", "radio"].includes(f.type)) ||
-        !fields.some((f) => f.confirmed && f.current === profile.email && profile.email) ||
+        !fields.some((f) => f.confirmed && profile.email && same(f.current, profile.email)) ||
         !fields.some(
           (f) =>
             f.confirmed &&
             profile.name &&
-            (f.current === profile.name || f.current === profile.name.split(" ")[0]),
+            (same(f.current, profile.name) || same(f.current, profile.name.split(" ")[0])),
         ) ||
         (policy.document && !fields.some((f) => f.type === "file" && f.confirmed))
       )
