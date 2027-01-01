@@ -490,7 +490,7 @@ export function agrees(field, want, profile) {
   if (/^\+\d/.test(now)) return !!profile?.phone && digits(profile.phone).startsWith(digits(now));
   return !!place && (a + " ").startsWith(place + " ");
 }
-const typed = ["text", "email", "tel", "url", "textarea", "number"];
+export const typed = ["text", "email", "tel", "url", "textarea", "number"];
 // Employer sites fill in guesses from the résumé or the browser's location.
 // Nobody checked those: keep the ones that match the profile, correct the rest,
 // and empty what the profile says nothing about. A required field that came with

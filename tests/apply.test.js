@@ -265,7 +265,7 @@ test("what someone changed or cleared while in control stays that way", browser,
 
 test("styled choices, a dialling code and a plain Send button are all handled", browser, async (t) => {
   const radio = (name, id, value) =>
-    `<div><input type="radio" required name="${name}" id="${id}" value="${value}" style="position:absolute;opacity:0;width:0;height:0"><label for="${id}"><span></span><span>${value}</span></label></div>`;
+    `<div><input type="radio" required name="${name}" id="${id}" value="${value}" style="position:absolute;opacity:0${id === "d" ? "" : ";width:0;height:0"}"><label for="${id}" style="position:relative;z-index:1;background:#fff"><span></span><span>${value}</span></label></div>`;
   const html = `<!doctype html><meta charset="utf-8"><button type="submit">Share job</button><form>
 <label>Full name *<input name="name" required></label><label>Email address *<input type="email" name="email" required></label>
 <label>Phone number *<input type="tel" name="phone" value="+91" required></label>
@@ -359,4 +359,15 @@ test("a covered send button is noticed before the one attempt is used", browser,
   assert.equal(view.review, undefined);
   assert.match(view.message, /covering/);
   assert.equal(sent.length, 0);
+});
+
+test("a box that reshapes an answer is emptied and asked about", browser, async (t) => {
+  const extra = `<label>Graduation year *<input name="year" required></label><script>
+const year = document.querySelector("[name=year]");
+year.addEventListener("input", () => { const d = year.value.replace(/\\D/g, ""); year.value = d.length > 3 ? d.slice(0, 2) + "/" + d.slice(2, 4) + "/" : year.value; });
+</script>`;
+  const profile = { ...person, answers: [...answers, { id: "common-graduation", answer: "2027" }] };
+  const { view, browser: portal } = await apply(t, { extra, profile });
+  assert.match(view.message, /Graduation year/);
+  assert.equal((await portal.read()).fields.find((f) => f.label === "Graduation year").current, "");
 });

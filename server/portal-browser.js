@@ -1,5 +1,5 @@
 import { Problem } from "./sources.js";
-import { controls, inspectForm, identify, agrees, sameChoice } from "./form.js";
+import { controls, inspectForm, identify, agrees, sameChoice, typed } from "./form.js";
 import { normalized } from "../src/app/domain.js";
 
 // Public ATS forms and the assets those portals use. No access to another
@@ -298,11 +298,12 @@ export async function openPortal(targetUrl, options = {}) {
           await handle.selectOption({ value });
         } else if (field.type === "checkbox" || field.type === "radio") {
           // A styled choice is clicked through its label, like a person would.
-          if (await handle.isVisible()) await handle.setChecked(value);
-          else {
+          await handle.setChecked(value, { timeout: 1200 }).catch(async () => {
             const label = await handle.evaluateHandle((el) => el.labels?.[0] || el);
-            await label.click({ timeout: 1500 }).catch(() => label.evaluate((el) => el.click()));
-          }
+            const checked = () => handle.evaluate((el) => el.checked);
+            if ((await checked()) !== value) await label.click({ timeout: 1500 }).catch(() => {});
+            if ((await checked()) !== value) await label.evaluate((el) => el.click());
+          });
         } else {
           // Some pages keep an answer only once the cursor leaves the field,
           // and some number boxes only accept real key presses.
@@ -339,6 +340,17 @@ export async function openPortal(targetUrl, options = {}) {
         (field.type === "tel" && !!value && agrees(after, { value })) ||
         // "800000" shown as "8,00,000" is the same number.
         (/^\d+$/.test(value) && String(after.current).replaceAll(",", "") === value);
+      if (!kept && typed.includes(field.type) && after.current && value) {
+        // Never leave half an answer behind, such as "2027" in a date box.
+        const input = locate(after);
+        await input.fill("").catch(() => {});
+        if (await input.inputValue()) {
+          await input.focus();
+          await page.keyboard.press("ControlOrMeta+a");
+          await page.keyboard.press("Backspace");
+        }
+        await page.keyboard.press("Tab");
+      }
       if (!kept)
         throw new Problem("The portal didn’t retain that value. Check the form before retrying.", 409);
       return after.current;
