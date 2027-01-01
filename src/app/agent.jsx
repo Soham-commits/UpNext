@@ -28,7 +28,7 @@ const pending = (view) => ["starting", "checking", "opening"].includes(view?.pha
 
 // A live session belongs only to this mounted role and this signed-in tab.
 // No frame, transfer token, or copy of a portal answer goes into localStorage.
-function usePortal(jobId, autoOpen) {
+function usePortal(jobId, autoOpen, inDialog) {
   const [view, show] = useState(null);
   const [error, fail] = useState("");
   const [working, busy] = useState(false);
@@ -136,7 +136,9 @@ function usePortal(jobId, autoOpen) {
   useEffect(() => {
     if (!view?.token || ["native", "failed"].includes(view.phase)) return;
     const reload = () => {
-      if (!document.hidden && !document.querySelector("dialog[open]")) refresh();
+      // An editor on top of the form pauses it. The dialog it lives in doesn't.
+      const open = document.querySelectorAll("dialog[open]").length;
+      if (!document.hidden && open <= (inDialog ? 1 : 0)) refresh();
     };
     const timer = setInterval(
       reload,
@@ -163,7 +165,7 @@ function usePortal(jobId, autoOpen) {
   };
 }
 
-function PortalView({ view, action, locked, large = false, expand }) {
+function PortalView({ view, action, tap, locked, large = false, expand }) {
   return (
     <div class="portal-view">
       <div class="portal-toolbar">
@@ -185,7 +187,18 @@ function PortalView({ view, action, locked, large = false, expand }) {
         {!large && <IconButton label="Enlarge live form" icon={Expand} onClick={expand} />}
       </div>
       <div class="portal-window">
-        <img src={view.image} alt={"Current employer form on " + view.origin} draggable={false} />
+        <img
+          src={view.image}
+          alt={"Current employer form on " + view.origin}
+          draggable={false}
+          class={tap && !locked ? "tappable" : ""}
+          onClick={(e) => {
+            if (!tap || locked) return;
+            const box = e.currentTarget.getBoundingClientRect();
+            const part = (v) => Math.min(1, Math.max(0, v));
+            tap(part((e.clientX - box.left) / box.width), part((e.clientY - box.top) / box.height));
+          }}
+        />
       </div>
     </div>
   );
@@ -347,7 +360,7 @@ function FormRows({ fields, manual, locked, active, skipped, toggle, edit, focus
 }
 
 export function LiveApplication({ job, item, autoOpen, handBack }) {
-  const { documents, save } = useApp();
+  const { documents, save, setStage, toast } = useApp();
   const remember = (question, answer) =>
     save((d) => ({
       ...d,
@@ -359,7 +372,11 @@ export function LiveApplication({ job, item, autoOpen, handBack }) {
         ],
       },
     }));
-  const { view, working, error, refresh, action, start, stop, detach } = usePortal(job.id, autoOpen);
+  const { view, working, error, refresh, action, start, stop, detach } = usePortal(
+    job.id,
+    autoOpen,
+    !!handBack,
+  );
   const [dialog, modal] = useState("");
   const [skipped, omit] = useState([]);
   const [filling, progress] = useState(null);
@@ -386,6 +403,8 @@ export function LiveApplication({ job, item, autoOpen, handBack }) {
   useEffect(() => {
     const el = panel.current;
     if (!el || !view?.image || document.activeElement?.closest(".detail-columns")) return;
+    // Start where the person is needed, not on a button that just went away.
+    if (handBack) el.querySelector("h2")?.focus({ preventScroll: true });
     const box = el.getBoundingClientRect();
     if (box.top > 0 && (box.bottom > innerHeight - 24 || matchMedia("(max-width:779px)").matches))
       el.scrollIntoView({ block: "start" });
@@ -419,6 +438,19 @@ export function LiveApplication({ job, item, autoOpen, handBack }) {
     const current = latest?.fields?.find((item) => item.id === f.id);
     if (current) modal(current);
   }
+  // Click the picture to edit that field, or to answer the employer's check.
+  async function tap(x, y) {
+    const seen = await action("tap", { x, y });
+    if (seen?.holding) await action("send", { jobId: job.id, confirm: true });
+    const field = seen?.pointed && seen.fields?.find((f) => f.id === seen.pointed);
+    if (field && !(field.type === "file" && (field.filled || !documents.length))) await edit(field);
+  }
+  useEffect(() => {
+    if (!view?.confirmed) return;
+    setStage(job, "Applied", true).then(
+      (ok) => ok && toast("Applied to " + job.company + ". The employer confirmed it."),
+    );
+  }, [view?.confirmed]);
   async function review() {
     const result = await action("review");
     if (result?.review) modal("submit");
@@ -448,9 +480,11 @@ export function LiveApplication({ job, item, autoOpen, handBack }) {
     const title = !view
       ? "Apply with UpNext"
       : preparing
-        ? view.phase === "opening"
-          ? "Opening the employer’s form"
-          : "Rechecking this opening"
+        ? handBack
+          ? "Getting your form ready"
+          : view.phase === "opening"
+            ? "Opening the employer’s form"
+            : "Rechecking this opening"
         : native
           ? "You’re in control"
           : view.blocked
@@ -467,9 +501,11 @@ export function LiveApplication({ job, item, autoOpen, handBack }) {
             {!view
               ? "Review answers from your profile before sharing them with the employer."
               : preparing
-                ? hosted
-                  ? "Starting a private browser. This can take about 30 seconds. Keep this page open."
-                  : "Your details stay private until you approve what to fill."
+                ? handBack
+                  ? "UpNext is filling the form in again for you. This can take a minute. Keep this page open."
+                  : hosted
+                    ? "Starting a private browser. This can take about 30 seconds. Keep this page open."
+                    : "Your details stay private until you approve what to fill."
                 : native
                   ? "Keep this page open and return control within 15 minutes to keep the form active."
                   : view.blocked
@@ -505,42 +541,54 @@ export function LiveApplication({ job, item, autoOpen, handBack }) {
   }
   const title = submitted
     ? "Check the result"
-    : !canEdit
-      ? "Check the portal"
-      : manual
-        ? "You’re in control"
-        : filling
-          ? "Filling " + filling.step + " of " + filling.total
-          : approved.length
-            ? "Check your answers"
-            : filled
-              ? "Review the form"
-              : "Your answers are needed";
+    : view.blocked
+      ? "Quick check from the employer"
+      : !canEdit
+        ? "Check the portal"
+        : manual
+          ? "You’re in control"
+          : filling
+            ? "Filling " + filling.step + " of " + filling.total
+            : approved.length
+              ? "Check your answers"
+              : filled
+                ? "Review the form"
+                : "Your answers are needed";
   const hint = submitted
     ? "Check the employer’s response before confirming in your tracker. UpNext won’t retry."
-    : !canEdit
-      ? "No supported fields are visible. Check the page or continue on the employer’s site."
-      : manual
-        ? !view.canReview
-          ? hosted
-            ? "This step needs the employer’s site. Your private form won’t transfer to a different browser."
-            : "Choose a field to edit it here. Finish in the employer’s browser window."
-          : view.unsupported
-            ? hosted
-              ? "Some controls need the employer’s site. Check all fields before submitting."
-              : "Some controls need the employer’s browser window. Check them before submitting."
-            : handBack
-              ? "Answer what’s missing, then give control back. UpNext will finish."
-              : "Choose a field to edit it here. Review the employer’s form before submitting."
-        : filling
-          ? filling.name
-          : note ||
-            (approved.length
-              ? "Choose what to share. The portal can save each answer as it’s filled."
-              : "Select a field to answer here, or add your details in Profile.");
+    : view.blocked
+      ? "Click the picture to show you’re human. UpNext sends the application once it passes."
+      : view.unsent
+        ? view.message
+        : !canEdit
+          ? "No supported fields are visible. Check the page or continue on the employer’s site."
+          : manual
+            ? !view.canReview
+              ? hosted
+                ? "This step needs the employer’s site. Your private form won’t transfer to a different browser."
+                : "Choose a field to edit it here. Finish in the employer’s browser window."
+              : view.unsupported
+                ? hosted
+                  ? "Some controls need the employer’s site. Check all fields before submitting."
+                  : "Some controls need the employer’s browser window. Check them before submitting."
+                : handBack
+                  ? "Answer what’s missing, then give control back. UpNext will finish."
+                  : "Choose a field to edit it here. Review the employer’s form before submitting."
+            : filling
+              ? filling.name
+              : note ||
+                (approved.length
+                  ? "Choose what to share. The portal can save each answer as it’s filled."
+                  : "Select a field to answer here, or add your details in Profile.");
   return (
     <section ref={panel} class="agent-live" aria-label="Live application">
-      <PortalView view={view} action={action} locked={locked} expand={() => modal("expand")} />
+      <PortalView
+        view={view}
+        action={action}
+        tap={submitted ? null : tap}
+        locked={locked}
+        expand={() => modal("expand")}
+      />
       <div class="agent-rail">
         <div class="agent-heading">
           <div class="split">
@@ -560,7 +608,7 @@ export function LiveApplication({ job, item, autoOpen, handBack }) {
             </div>
           </div>
           <div role="status">
-            <h2>{title}</h2>
+            <h2 tabIndex={-1}>{title}</h2>
             <p class="hint">{hint}</p>
           </div>
         </div>
@@ -671,7 +719,7 @@ export function LiveApplication({ job, item, autoOpen, handBack }) {
       )}
       {dialog === "expand" && (
         <Modal title="Employer’s form" className="portal-large" close={close}>
-          <PortalView large view={view} action={action} locked={locked} />
+          <PortalView large view={view} action={action} tap={view.blocked ? tap : null} locked={locked} />
         </Modal>
       )}
       {typeof dialog === "object" && (

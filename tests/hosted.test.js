@@ -365,6 +365,74 @@ test("a routine applies, and email goes out, with everyone signed out", { timeou
   assert.match(data.routines[0].note, /Turn on Auto apply/);
 });
 
+test(
+  "a routine keeps its own filters, and a form that was never sent stays with its owner",
+  { timeout: 60000 },
+  async (t) => {
+    const clicks = [],
+      asked = [];
+    let refuse = true;
+    const agentFactory = (store) => ({
+      async prepare(owner, session, { jobId, policy, answers }, authorize) {
+        await authorize();
+        return { token: "t-" + jobId, review: "r", revision: 1 };
+      },
+      async resume(owner, session, { jobId, token }, authorize) {
+        await authorize();
+        return { token, review: "r", revision: 1 };
+      },
+      async reopen(owner, session, { jobId, policy }) {
+        asked.push([jobId, policy.mode]);
+        return { token: "again", phase: "manual", image: "x", fields: [] };
+      },
+      async handle(owner, session, route, body) {
+        if (route === "stop") asked.push("stop");
+        if (route !== "action") return null;
+        if (!store.claimApplication(owner, body.jobId)) throw new Problem("Already attempted.", 409);
+        await store.persist();
+        clicks.push(body.jobId);
+        return refuse
+          ? { unsent: true, message: "Complete the employer’s verification." }
+          : { confirmed: true };
+      },
+      stop: async () => {},
+      close() {},
+    });
+    const { service, person } = await site(t, { storage: memory(), agentFactory, readBoard });
+    const one = await person("filters", { role: "Analyst", sources: ["lever:paytm"] });
+    const { data, version } = await one.call("session");
+    await one.call(
+      "state",
+      {
+        version,
+        data: {
+          ...data,
+          // The Jobs page now looks somewhere else entirely.
+          prefs: { ...data.prefs, role: "Designer", location: "Delhi" },
+          automation: { mode: "submit", document: "", terms: true },
+          routines: [routine("filters-apply", data.prefs, { action: "apply", max: 1 })],
+        },
+      },
+      "PUT",
+    );
+    const search = (query) => collectJobs(query, readBoard);
+    assert.equal(await service.tick(new Date("2026-12-15T03:40:00Z"), { search }), 1);
+    assert.equal(clicks.length, 1);
+    const stuck = (await one.call("session")).tasks[0];
+    assert.deepEqual([stuck.status, stuck.message], ["needs", "Complete the employer’s verification."]);
+    // Taking control brings the form back filled in, not empty.
+    const view = await one.call("agent/start", { jobId: stuck.job });
+    assert.deepEqual([view.phase, asked.at(-1)], ["manual", [stuck.job, "submit"]]);
+    // Handing it back can send it, because nothing was sent before.
+    refuse = false;
+    await one.call("applications/resume", { jobId: stuck.job, task: stuck.task, confirm: true });
+    for (let i = 0; clicks.length < 2 && i < 60; i++) await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal((await one.call("session")).tasks[0].status, "confirmed");
+    assert.equal(clicks.length, 2);
+  },
+);
+
 test("a private site keeps its profiles and refuses new ones", async (t) => {
   const storage = memory();
   const open = await site(t, { storage });

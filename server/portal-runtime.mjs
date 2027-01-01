@@ -62,6 +62,9 @@ async function serve() {
       reserved = true;
       return true;
     },
+    releaseApplication: () => {
+      reserved = false;
+    },
   };
   async function handle({ route, body, job, profile, file, policy, authorized }) {
     if (route === "start" || route === "prepare") {
@@ -70,7 +73,7 @@ async function serve() {
       agent = createAgent(store, { verified: job });
     }
     if (!agent) throw new Problem("Open a new form.", 410);
-    if (body.action === "submit" && authorized !== true)
+    if (["submit", "send"].includes(body.action) && authorized !== true)
       throw new Problem("Review and confirm this form first.", 403);
     if (profile) record.data.profile = profile;
     attachment = file;
@@ -109,7 +112,8 @@ async function serve() {
         } catch (e) {
           reply =
             e instanceof Problem
-              ? { error: e.message, status: e.status }
+              ? // Nothing was reserved here, so nothing can have been sent.
+                { error: e.message, status: e.status, unsent: !reserved }
               : { error: "Couldn’t read the live form.", status: 409 };
         }
         await writeFile(output, JSON.stringify(reply), { mode: 0o600, flag: "wx" });

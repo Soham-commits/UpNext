@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createAgent } from "../server/agent.js";
-import { allowedRequest, openPortal } from "../server/portal-browser.js";
+import { allowedRequest, openPortal, portalHosts } from "../server/portal-browser.js";
 import { questionKey, sameChoice, suggestion } from "../server/form.js";
 import { asJob } from "../server/sources.js";
 import { blank, commonAnswer, makeTrack } from "../src/app/domain.js";
@@ -68,7 +68,7 @@ document.querySelector("form").addEventListener("submit", (e) => {
 });
 </script>`;
 
-async function apply(t, { extra, policy = {}, profile = person, html = page(extra) } = {}) {
+async function apply(t, { extra, policy = {}, profile = person, html = page(extra), reply = () => ({ body: "ok" }) } = {}) {
   const sent = [];
   let claimed = false;
   const store = {
@@ -76,6 +76,7 @@ async function apply(t, { extra, policy = {}, profile = person, html = page(extr
     file: (_, id) => (id === "cv" ? { name: "cv.pdf", type: "application/pdf", content: Buffer.from("cv") } : null),
     attempted: () => claimed,
     claimApplication: () => !claimed && (claimed = true),
+    releaseApplication: () => (claimed = false),
   };
   let browser;
   const agent = createAgent(store, {
@@ -87,7 +88,7 @@ async function apply(t, { extra, policy = {}, profile = person, html = page(extr
         route: async (route) => {
           if (route.request().url().endsWith("/sent")) {
             sent.push(route.request().postDataJSON());
-            return route.fulfill({ body: "ok" });
+            return route.fulfill(reply(sent.length));
           }
           return route.request().isNavigationRequest()
             ? route.fulfill({ contentType: "text/html", body: html })
@@ -109,7 +110,7 @@ async function apply(t, { extra, policy = {}, profile = person, html = page(extr
       jobId: job.id,
       confirm: true,
     });
-  return { view, submit, sent, agent, browser };
+  return { view, submit, sent, agent, browser, claimed: () => claimed };
 }
 
 let ready = true;
@@ -425,4 +426,106 @@ test("a person's own answer to a Yes/No tick pair is used, and a saved one fills
   const told = { ...saved, given: [{ key, answer: ["No"] }] };
   assert.equal(suggestion(box("No"), told).value, true);
   assert.equal(suggestion(box("Yes"), told), undefined);
+});
+
+test("every address a form needs to send itself is open, and only for that job", () => {
+  const embed = new URL("https://job-boards.greenhouse.io/embed/job_app?for=rubrik&token=1741");
+  const own = new URL("https://job-boards.greenhouse.io/rubrik/jobs/1741#app");
+  const may = (form, url, finishing) => allowedRequest(form, new URL(url), false, finishing);
+  const post = "https://boards.greenhouse.io/";
+  assert.equal(may(embed, post + "embed/rubrik/jobs/1741", true), true);
+  assert.equal(may(own, post + "rubrik/jobs/1741", true), true);
+  // Never before the one attempt is reserved, for another job, or from another board.
+  assert.equal(may(own, post + "rubrik/jobs/1741"), false);
+  assert.equal(may(own, post + "rubrik/jobs/1742", true), false);
+  assert.equal(may(new URL("https://jobs.lever.co/a/b/apply"), post + "rubrik/jobs/1741", true), false);
+  assert.equal(may(own, post + "uncacheable_attributes/presigned_fields?fields[]=resume"), true);
+  for (const host of [
+    "grnhse-prod-jben-us-west-2.s3.us-west-2.amazonaws.com",
+    "ashbyhq-infra-prd-main-app-uploaded-files-us-east-1.s3.us-east-1.amazonaws.com",
+  ]) {
+    assert.equal(may(own, "https://" + host), true);
+    assert.ok(portalHosts(own).includes(host));
+  }
+  assert.equal(may(own, "https://brunhild.challenges.cloudflare.com/x"), true);
+  assert.ok(portalHosts(own).includes("boards.greenhouse.io"));
+});
+
+const again = (run, options) =>
+  run.agent.resume("me", "tab", {
+    jobId: job.id,
+    token: run.view.token,
+    policy: { mode: "submit", document: "cv", terms: true },
+    ...options,
+  });
+const press = (run, view, action, extra) =>
+  run.agent.handle("me", "tab", "action", { ...{ action, token: run.view.token, jobId: job.id, confirm: true }, ...{ revision: view.revision, review: view.review }, ...extra });
+
+test("a human check after Submit goes to the person, and their answer sends it once", browser, async (t) => {
+  const check = `<script>
+let passed = false;
+document.querySelector("form").addEventListener("submit", (e) => {
+  if (passed) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  document.body.insertAdjacentHTML("beforeend", '<iframe title="hCaptcha challenge" style="position:fixed;left:200px;top:100px;width:400px;height:400px;background:#fff" srcdoc="<body style=height:90vh onclick=parent.pass()>Pick the cats</body>"></iframe>');
+}, true);
+window.pass = () => { passed = true; document.querySelector("iframe").remove(); document.querySelector("form").requestSubmit(); };
+</script>`;
+  const html = page().replace("<script>", check + "<script>");
+  const run = await apply(t, { html });
+  const asked = await run.submit();
+  assert.equal(asked.unsent, true);
+  assert.equal(asked.blocked, "verification");
+  assert.match(asked.image, /^data:image/);
+  assert.match(asked.message, /verification/);
+  assert.equal(run.claimed(), false);
+  // Nothing leaves before the attempt is reserved again.
+  const passed = await press(run, asked, "tap", { x: 400 / 924, y: 300 / 684 });
+  assert.equal(passed.holding, true);
+  assert.equal(run.sent.length, 0);
+  const sent = await press(run, passed, "send");
+  assert.equal(sent.confirmed, true);
+  assert.equal(run.sent.length, 1);
+  assert.equal(run.claimed(), true);
+});
+
+// The employer's server answers, and the page stays as it was.
+const strict = (after) =>
+  page().replace(/fetch\("\/sent"[\s\S]*?<\/h1>";/, (send) => {
+    const [request, thanks] = [send.slice(0, send.indexOf(";\n")), send.slice(send.indexOf(";\n") + 2)];
+    return request + `.then((r) => { if (r.ok) { ${thanks} } else { ${after} } });`;
+  });
+
+test("a refused form asks for the emailed code and finishes on the same page", browser, async (t) => {
+  const boxes = `if (!document.querySelector("#code")) document.querySelector("button[type=submit]").insertAdjacentHTML("beforebegin", '<div id="code">' + '<input type="text" maxlength="1" aria-required="true" oninput="this.nextElementSibling?.focus()">'.repeat(8) + "</div>");`;
+  const run = await apply(t, {
+    html: strict(boxes),
+    reply: (n) => (n === 1 ? { status: 428, body: "{}" } : { body: "ok" }),
+  });
+  const refused = await run.submit();
+  assert.equal(refused.unsent, true);
+  assert.equal(run.claimed(), false);
+  assert.deepEqual(refused.questions.map((q) => [q.question, q.type, q.limit, q.reusable]), [["Security code the employer emailed you", "text", 8, undefined]]);
+  const ready = await again(run, { answers: [{ key: refused.questions[0].key, answer: "Ab3dE6gH" }] });
+  assert.ok(ready.review, ready.message);
+  assert.equal(await run.browser.read().then((r) => r.fields.find((f) => f.code).current), "Ab3dE6gH");
+  assert.equal((await press(run, ready, "submit")).confirmed, true);
+  assert.equal(run.sent.length, 2);
+});
+
+test("an answer that may have arrived is never sent again", browser, async (t) => {
+  const run = await apply(t, { html: strict(""), reply: () => ({ status: 500, body: "{}" }) });
+  const unsure = await run.submit();
+  assert.equal(unsure.phase, "submitted");
+  assert.equal(unsure.unsent, undefined);
+  assert.equal(run.claimed(), true);
+  assert.equal(run.sent.length, 1);
+});
+
+test("a click on the picture finds the field under it", browser, async (t) => {
+  const run = await apply(t, { extra: `<label>Favourite book *<input name="book" required style="position:fixed;left:300px;top:200px;width:300px;height:60px"></label>` });
+  const view = await run.agent.handle("me", "tab", "status", { token: run.view.token });
+  const input = view.fields.find((f) => f.label === "Favourite book");
+  const found = await press(run, view, "tap", { x: 450 / 924, y: 230 / 684 });
+  assert.equal(found.pointed, input.id);
 });

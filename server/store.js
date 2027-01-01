@@ -492,6 +492,11 @@ export function openStore(
         throw error;
       }
     },
+    // Only for a form that never left the browser or was refused outright.
+    releaseApplication(id, job) {
+      const drop = query("DELETE FROM application_attempts WHERE owner=? AND job=?");
+      for (const key of attemptKeys(id, job)) drop.run(id, key);
+    },
     reserve: (id, sig) =>
       query("INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?)").run(
         id,

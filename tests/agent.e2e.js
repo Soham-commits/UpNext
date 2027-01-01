@@ -188,8 +188,8 @@ for (const width of [1440, 390]) {
       await modal.waitFor({ state: "hidden" });
       await form.getByText("Careers page", { exact: true }).waitFor();
       await button("Review submission").click();
-      await form.getByText(/still needs some answers/).waitFor();
-      await form.getByText("I agree to the terms after review", { exact: false }).click();
+      await form.getByText(/still needs “I agree to the terms after review”/).waitFor();
+      await form.locator(".portal-row").getByText("I agree to the terms after review").click();
       await modal.getByRole("checkbox").check();
       await button("Update form").click();
       await modal.waitFor({ state: "hidden" });

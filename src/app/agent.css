@@ -161,6 +161,12 @@
 .portal-window img {
   user-select: none;
 }
+.portal-window img.tappable {
+  cursor: pointer;
+}
+.agent-heading h2:focus {
+  outline: none;
+}
 .portal-fields {
   flex: 1 1 0;
   min-height: 142px;

@@ -15,11 +15,12 @@ const attempted = "Submission attempted. Check the employer’s confirmation bef
 const validFor = (job, filter) =>
   filter.sources.includes(job.board) && (filterJob(job, filter) || !!nearMatch(job, filter));
 // Agreement covers the preferences, contact details and settings at that moment.
-// Saving one more answer for next time doesn't withdraw it.
-const signature = ({ prefs, profile, automation }) => {
+// Saving one more answer for next time doesn't withdraw it. A routine has its own
+// saved filters, so changing the ones on the Jobs page doesn't either.
+const signature = ({ prefs, profile, automation }, exact) => {
   const { answers, ...contact } = profile;
   const { writes, ...sharing } = automation || {};
-  return hash(JSON.stringify([prefs, contact, automation && sharing]));
+  return hash(JSON.stringify([exact ? "routine" : prefs, contact, automation && sharing]));
 };
 // A routine that may apply is its own standing permission. It works with nobody
 // signed in and ends when the routine is paused, changed or deleted.
@@ -118,7 +119,7 @@ export function enqueueFound(store, owner, routine, session = standing + routine
       message: waiting,
       request: {
         ...{ query: queryOf(routine.query), policy, exact: true },
-        ...{ compact: false, consent: signature(data), answers: [] },
+        ...{ compact: false, consent: signature(data, true), answers: [] },
       },
     });
     count++;
@@ -190,13 +191,26 @@ export async function resume(context) {
       ...past,
       policy,
       compact: body.compact === true,
-      consent: signature(data),
+      consent: signature(data, past.exact),
       reviewed: body.reviewed === true,
       answers: [...fresh, ...past.answers.filter((a) => !fresh.some((f) => f.key === a.key))],
     },
   });
   await launch(context);
   return store.get(owner);
+}
+
+// What a paused form needs to open again, already filled in, for its owner.
+export function reopening(store, owner, jobId) {
+  const row = store.task(owner, jobId);
+  const { data } = store.get(owner);
+  const past = row?.status === "needs" && row.request && JSON.parse(row.request);
+  const active = ["fill", "submit"].includes(data.automation?.mode) ? data.automation : past?.policy;
+  if (!past || !active || store.attempted(owner, jobId)) return;
+  return {
+    policy: { ...active, document: past.policy?.document || active.document },
+    answers: past.answers,
+  };
 }
 
 export async function advance(context) {
@@ -268,7 +282,7 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
       row.status !== "running" ||
       row.session !== session ||
       Date.now() - row.updated > 170000 ||
-      signature(current) !== consent ||
+      signature(current, exact) !== consent ||
       !current.tracks.some(
         (t) =>
           t.job.id === jobId && t.stage === "Preparing" && !t.history.some((h) => h.stage === "Applied"),
@@ -280,13 +294,15 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
   }
   const authorize = () => withAccount((db) => check(db));
   let request;
-  async function finish(message, token = "", status = "needs", questions) {
+  async function finish(message, token = "", status = "needs", questions, unsent = false) {
     // Retry only the private bookkeeping update. Never replay a portal action.
     for (let i = 0; i < 6; i++) {
       try {
         return await withAccount((db) => {
           const row = db.task(owner, jobId);
           if (row?.task !== task || row.status !== "running") return false;
+          if (unsent) db.releaseApplication(owner, jobId);
+          if (status === "confirmed") db.claimApplication(owner, jobId);
           if (db.attempted(owner, jobId) && status !== "confirmed") {
             status = "attempted";
             message = attempted;
@@ -294,12 +310,12 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
           // Nobody is there to take over a page a routine opened. Its questions
           // are kept, and answering them opens the form again.
           if (session.startsWith(standing)) token = "";
-          if (!allowed(db, owner, session) || signature(db.get(owner).data) !== consent) {
+          if (!allowed(db, owner, session) || signature(db.get(owner).data, exact) !== consent) {
             token = "";
             questions = undefined;
             if (status === "needs") message = changed().message;
           }
-          if (token && db.paused(owner, jobId, Date.now() - 8 * 60_000) >= keptOpen) token = "";
+          if (token && db.paused(owner, jobId, Date.now() - 15 * 60_000) >= keptOpen) token = "";
           db.setTask(owner, { job: jobId, task, session, status, token, message, questions, request });
           return !!token;
         });
@@ -321,7 +337,7 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
     const fits = exact ? (j, q) => q.sources.includes(j.board) && filterJob(j, q) : validFor;
     const current = await details(job.board, job.listingId, readBoard, { fresh: true, hint: job.url });
     if (
-      !fits(current, prefs) ||
+      (!exact && !fits(current, prefs)) ||
       !fits(current, query) ||
       portalTarget(current) !== portalTarget(job) ||
       current.id !== jobId ||
@@ -374,6 +390,14 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
       prepared = await fill(false);
       token = prepared.token;
     }
+    const confirmed = () =>
+      finish(
+        "The employer displayed a confirmation. Review the result and update your tracker.",
+        "",
+        "confirmed",
+      );
+    // They sent it themselves before giving the page back.
+    if (prepared.confirmed) return void (await confirmed());
     if (policy.mode !== "submit" || !prepared.review) {
       await authorize();
       keep = await finish(
@@ -410,12 +434,9 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
         await pause(i);
       }
     }
-    if (result?.confirmed)
-      await finish(
-        "The employer displayed a confirmation. Review the result and update your tracker.",
-        "",
-        "confirmed",
-      );
+    if (result?.confirmed) await confirmed();
+    // Nothing reached the employer. Keep the page for its owner to finish.
+    else if (result?.unsent) keep = await finish(result.message, token, "needs", result.questions, true);
     else await finish(attempted, "", "attempted");
   } catch (e) {
     await finish(

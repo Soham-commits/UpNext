@@ -143,7 +143,7 @@ export function suggestion(field, profile) {
     "",
   );
   const label = normalized(asked);
-  if (!label || reserved.test(label)) return;
+  if (!label || (reserved.test(label) && !field.code)) return;
   // An answer given for this very form outranks the profile, and may settle
   // questions a saved answer never can.
   const key = questionKey(field);
@@ -312,6 +312,13 @@ export function inspectForm() {
       ].includes(type)
     )
       continue;
+    // A code sent by email is typed into a row of one-letter boxes.
+    const row =
+      type === "text" && el.maxLength === 1
+        ? [...el.parentElement.querySelectorAll("input")].filter((o) => o.maxLength === 1)
+        : [];
+    const code = row.length > 3;
+    if (code && row[0] !== el) continue;
     const file = type === "file";
     const list =
       el.getAttribute("role") === "combobox" ||
@@ -335,6 +342,7 @@ export function inspectForm() {
       .split("\n")
       .map((s) => s.trim())
       .find((s) => /[\p{L}\p{N}]/u.test(s));
+    if (code) label = "Security code the employer emailed you";
     if (file) label = label?.replace(/(\S)\s+(?:choose|upload|attach|browse)(?: a)?(?: file)?$/i, "$1");
     // Workable redraws this box after an upload, but keeps its data-ui name.
     if (file && [fileKey, el.dataset.ui].some((key) => /^(resume|cv)(?:-upload-input)?$/i.test(key || "")))
@@ -380,13 +388,15 @@ export function inspectForm() {
     const hasChoice = type === "checkbox" || type === "radio";
     // Styled menus keep the chosen option beside an empty search box.
     const chosen = list ? el.closest('[class*="control"]')?.querySelector('[class*="single-value"]') : null;
-    const current = hasChoice
-      ? el.checked
-      : file
-        ? el.files?.[0]?.name || ""
-        : type === "tel" && /^\+\d{1,4}$/.test(el.value.trim())
-          ? "" // Only a dialling code, so the number is still missing.
-          : (chosen?.innerText.replace(/\s+/g, " ").trim() ?? el.value) || "";
+    const current = code
+      ? row.map((o) => o.value).join("")
+      : hasChoice
+        ? el.checked
+        : file
+          ? el.files?.[0]?.name || ""
+          : type === "tel" && /^\+\d{1,4}$/.test(el.value.trim())
+            ? "" // Only a dialling code, so the number is still missing.
+            : (chosen?.innerText.replace(/\s+/g, " ").trim() ?? el.value) || "";
     // A stable name for the control, even when others appear above it.
     const identity = [el.id, el.name, el.autocomplete, hasChoice ? el.value : null, label, type];
     const key = JSON.stringify(identity);
@@ -399,6 +409,7 @@ export function inspectForm() {
             .map((o) => ({ value: o.value, label: o.label.slice(0, 160) }))
         : undefined;
     fields.push({
+      ...(code ? { code: true } : {}),
       ...(!["number", "tel"].includes(type) && /^(?:numeric|decimal|tel)$/.test(el.inputMode)
         ? { numeric: true }
         : {}),
@@ -423,7 +434,7 @@ export function inspectForm() {
       required,
       current,
       options,
-      limit: el.maxLength > 0 ? Math.min(8000, el.maxLength) : 8000,
+      limit: code ? row.length : el.maxLength > 0 ? Math.min(8000, el.maxLength) : 8000,
       identity: [...identity, seen[key]],
     });
   }
@@ -456,7 +467,7 @@ const sameGroup = (a, b) => a.type === "radio" && !!b.group && a.group === b.gro
 // "Choose all that apply" needs one tick, unless each box is itself required.
 const sameList = (a, b) =>
   a.type === "checkbox" && b.type === "checkbox" && !!b.question && a.question === b.question;
-const openFields = (raw) =>
+export const openFields = (raw) =>
   raw.fields.filter(
     (f) =>
       f.required &&
@@ -480,21 +491,22 @@ export function askQuestions(raw) {
       f.type === "radio" || (f.type === "checkbox" && family.length > 1)
         ? family.map((o) => o.option)
         : f.options?.map((o) => o.label);
-    const type = reserved.test(key)
-      ? "site"
-      : f.type === "file"
-        ? resume.test(normalized(f.label))
-          ? "file"
-          : "site"
-        : f.type === "checkbox"
-          ? family.length > 1
-            ? "list"
-            : "check"
-          : ["radio", "select-one"].includes(f.type)
-            ? "choice"
-            : ["combobox", "textarea"].includes(f.type)
-              ? f.type
-              : "text";
+    const type =
+      reserved.test(key) && !f.code
+        ? "site"
+        : f.type === "file"
+          ? resume.test(normalized(f.label))
+            ? "file"
+            : "site"
+          : f.type === "checkbox"
+            ? family.length > 1
+              ? "list"
+              : "check"
+            : ["radio", "select-one"].includes(f.type)
+              ? "choice"
+              : ["combobox", "textarea"].includes(f.type)
+                ? f.type
+                : "text";
     list.set(key, {
       key,
       field: identify(f),
@@ -503,7 +515,7 @@ export function askQuestions(raw) {
       ...(["email", "tel", "url", "number"].includes(f.type) ? { input: f.type } : {}),
       ...(choices ? { options: choices.slice(0, 300) } : {}),
       limit: f.limit,
-      ...(reusable(f) ? { reusable: true } : {}),
+      ...(reusable(f) && !f.code ? { reusable: true } : {}),
     });
   }
   return [...list.values()].slice(0, 30);
@@ -552,7 +564,7 @@ export function fieldPlan(raw, profile, completed = new Map()) {
   for (const field of raw.fields) {
     const label = normalized(field.label);
     const file = field.type === "file";
-    if (reserved.test(label) || (file && !resume.test(label))) continue;
+    if ((reserved.test(label) && !field.code) || (file && !resume.test(label))) continue;
     const id = identify(field);
     const filled = field.current !== "" && field.current !== false;
     const settled = field.type === "radio" && raw.fields.some((f) => sameGroup(f, field) && f.current);

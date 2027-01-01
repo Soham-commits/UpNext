@@ -401,3 +401,111 @@ for (const width of [1440, 390])
     assert.equal(sent[0].resume, "offline.txt");
     assert.deepEqual(errors, []);
   });
+
+test(
+  "a routine's paused form reopens filled in, can be clicked, and is sent",
+  { timeout: 90000 },
+  async (t) => {
+    const sent = [],
+      errors = [];
+    const { server, api } = createSite({
+      directory: ":memory:",
+      clock: false,
+      readBoard: async (url) =>
+        url.includes(postings[3].id) ? postings[3] : url.includes("paytm?") ? [postings[3]] : [],
+      openBrowser: (target, opts) =>
+        openPortal(target, {
+          ...opts,
+          headless: true,
+          route: async (route) => {
+            if (route.request().url().endsWith("/sent")) {
+              sent.push(route.request().postDataJSON());
+              return route.fulfill({ body: "ok" });
+            }
+            return route.request().isNavigationRequest()
+              ? route.fulfill({ contentType: "text/html", body: html(3) })
+              : route.abort();
+          },
+        }),
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+      api.close();
+      server.close();
+    });
+    const origin = "http://127.0.0.1:" + server.address().port;
+    const browser = await chromium.launch({ channel: process.env.UPNEXT_CHROME_CHANNEL || "chrome" });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(25000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    t.after(() =>
+      output ? page.screenshot({ path: join(output, "reopen-last.png") }).catch(() => {}) : null,
+    );
+    const credentials = { username: "returner", password: "Private offline test profile" };
+    const prefs = { role: "", sources: ["lever:paytm"] };
+    const started = await page.request.post(origin + "/api/start", {
+      headers,
+      data: {
+        ...credentials,
+        data: { prefs, profile: { name: "Alex Rao", email: "alex@example.test", answers: [] } },
+        document: { name: "offline.txt", content: Buffer.from("Résumé").toString("base64") },
+      },
+    });
+    assert.equal(started.status(), 200);
+    const modal = page.getByRole("dialog");
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    await page.goto(origin + "/app/#jobs");
+    await button("Sign in").first().click();
+    await modal.getByLabel("Username", { exact: true }).fill(credentials.username);
+    await modal.getByLabel("Passphrase", { exact: true }).fill(credentials.password);
+    await modal.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.locator(".shell:not(.guest)").waitFor();
+    await page.goto(origin + "/app/#routines");
+    await button("New routine").click();
+    await modal.getByLabel("Routine name", { exact: true }).fill("Mornings");
+    await modal.getByLabel("Action", { exact: true }).selectOption("apply");
+    await button("Save routine").click();
+    await button("Turn on Auto apply").click();
+    await modal.getByRole("checkbox", { name: /may share my contact details/ }).check();
+    await modal.getByRole("button", { name: "Enable auto apply", exact: true }).click();
+    await modal.getByRole("checkbox", { name: /apply to up to/ }).check();
+    await button("Save routine").click();
+    await modal.waitFor({ state: "hidden" });
+    await button("Run now").click();
+    await modal.getByText("Take over at Paytm").waitFor();
+    await button("See the whole form").click();
+
+    // It comes back filled, in control, with the keyboard on the heading.
+    const live = page.locator(".agent-live");
+    await live.getByText("You’re in control").waitFor();
+    await live.getByText("alex@example.test", { exact: true }).waitFor();
+    await live.getByText("offline.txt", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.innerText), "You’re in control");
+    if (output) await page.screenshot({ path: join(output, "reopen-control.png") });
+
+    // Clicking a field on the picture opens its answer.
+    const picture = live.locator(".portal-window img");
+    const box = await picture.boundingBox();
+    const editor = page.getByRole("dialog").last().getByRole("textbox");
+    for (let y = 0.1; y < 1 && !(await editor.count()); y += 0.1) {
+      await picture.click({ position: { x: box.width * 0.08, y: box.height * y } });
+      await page.waitForTimeout(600);
+      const title = page.getByLabel("Favourite book", { exact: true });
+      if ((await editor.count()) && !(await title.count())) await page.keyboard.press("Escape");
+    }
+    await page.getByLabel("Favourite book", { exact: true }).fill("Emma");
+    await button("Update form").click();
+    await live.getByText("Emma", { exact: true }).waitFor();
+    await button("Give control back").click();
+    await page.locator("dialog[open]").waitFor({ state: "hidden" });
+    for (let i = 0; !sent.length && i < 100; i++) await page.waitForTimeout(150);
+    await page.waitForTimeout(1500);
+    assert.deepEqual(
+      sent.map((s) => [s.book, s.email]),
+      [["Emma", "alex@example.test"]],
+    );
+    assert.deepEqual(errors, []);
+  },
+);

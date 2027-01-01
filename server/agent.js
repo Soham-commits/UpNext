@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { details, Problem } from "./sources.js";
 import { openPortal } from "./portal-browser.js";
-import { agrees, askQuestions, fieldPlan, guesses, identify, openQuestions } from "./form.js";
+import { agrees, askQuestions, fieldPlan, guesses, identify, openFields, openQuestions } from "./form.js";
 import { matchesLocation } from "../src/app/domain.js";
 import { portalTarget } from "../src/app/portal.js";
 
@@ -109,6 +109,8 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     message: run.message,
     ...(run.background ? { background: true } : {}),
     ...(run.confirmed ? { confirmed: true } : {}),
+    ...(run.unsent ? { unsent: true, questions: run.questions } : {}),
+    ...(run.holding ? { holding: true } : {}),
   });
   async function snapshot(run) {
     assertActive(run);
@@ -117,7 +119,13 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     assertActive(run);
     if (raw.blocked) {
       run.review = null;
-      return { ...state(run), blocked: raw.blocked };
+      // A check can be answered on the picture. A sign-in page is never shown.
+      const shown = raw.blocked === "verification" && run.phase === "manual";
+      return {
+        ...state(run),
+        blocked: raw.blocked,
+        ...(shown ? { image: await run.browser.screenshot() } : {}),
+      };
     }
     const image = await run.browser.screenshot();
     assertActive(run);
@@ -129,7 +137,32 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       canReview: raw.canReview,
       unsupported: raw.unsupported,
       ...(run.review ? { review: run.review.id } : {}),
+      ...(run.pointed ? { pointed: run.pointed } : {}),
     };
+  }
+  // Reserve before anything can be sent. Never retry across network failures,
+  // browser closes or server restarts. Only a form that provably never left,
+  // or that the employer refused, goes back to its owner.
+  async function send(run, go) {
+    trackFor(run.owner, run.jobId);
+    if (!store.claimApplication(run.owner, run.jobId))
+      throw checkForm("This application was already attempted.");
+    await store.persist?.();
+    run.attempted = true;
+    run.phase = "submitted";
+    const sent = await go();
+    run.confirmed = sent === true;
+    if (sent !== "unsent") return;
+    store.releaseApplication(run.owner, run.jobId);
+    run.attempted = false;
+    run.phase = "manual";
+    run.unsent = true;
+    const raw = await run.browser.read();
+    // Terms were settled before the form could be sent.
+    run.questions = raw.blocked ? [] : (await askable(run, raw)).filter((q) => q.type !== "terms");
+    run.message =
+      (await run.browser.complaint?.().catch(() => "")) ||
+      "The form wasn’t sent. Check it, then try again.";
   }
   async function answer(run, body) {
     const raw = await run.browser.read();
@@ -174,6 +207,11 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     const action = body.action;
     const review = run.review;
     run.review = null;
+    run.pointed = undefined;
+    if (!["scroll", "tap"].includes(action)) {
+      run.unsent = false;
+      run.message = undefined;
+    }
     if (action === "return" && run.phase === "native") {
       await run.browser.handoff(false);
       run.phase = run.attempted ? "submitted" : "manual";
@@ -191,6 +229,20 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       throw checkForm(
         "A submission was already attempted for this role. Check the portal before doing anything else.",
       );
+    if (action === "tap") {
+      const inside = (v) => typeof v === "number" && v >= 0 && v <= 1;
+      if (!inside(body.x) || !inside(body.y)) throw new Problem("Choose a place on the form.");
+      const { n, holding } = await run.browser.tap(body.x, body.y);
+      run.holding = !!holding;
+      const field = n >= 0 && (await run.browser.read()).fields.find((f) => f.n === n);
+      if (field) run.pointed = identify(field);
+      return;
+    }
+    if (action === "send" && run.phase === "manual" && run.holding) {
+      if (body.confirm !== true || body.jobId !== run.jobId) throw checkForm();
+      run.holding = false;
+      return send(run, () => run.browser.send());
+    }
     if (action === "take") run.phase = "manual";
     else if (action === "release") run.phase = "ready";
     else if (["focus", "fill", "attach", "edit"].includes(action)) await answer(run, body);
@@ -211,15 +263,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       const raw = await run.browser.read();
       assertActive(run);
       if (raw.blocked || !raw.canReview || stamp(raw) !== review.hash) throw checkForm();
-      trackFor(run.owner, run.jobId);
-      if (!store.claimApplication(run.owner, run.jobId))
-        throw checkForm("This application was already attempted.");
-      // Reserve before clicking. Never retry across network failures, browser
-      // closes or server restarts. Only the user may mark the tracker Applied.
-      await store.persist?.();
-      run.attempted = true;
-      run.phase = "submitted";
-      run.confirmed = (await run.browser.submit()) === true;
+      await send(run, () => run.browser.submit());
     } else throw new Problem("Choose an available form action.");
   }
   // Only the server-side queue can run this step. Never expose automatic
@@ -258,6 +302,19 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     run.revision++;
     return complete(run, { ...options, reviewed }, authorize);
   }
+  // Open a paused form again for its owner, with everything already filled in.
+  async function reopen(owner, session, options) {
+    const open = [...runs.values()].find(
+      (run) =>
+        run.owner === owner &&
+        run.session === session &&
+        run.jobId === options.jobId &&
+        run.phase !== "failed" &&
+        !run.browser?.isClosed(),
+    );
+    const { token } = open || (await prepare(owner, session, options));
+    return handle(owner, session, "status", { token });
+  }
   // Sites read a résumé for a few seconds after it arrives, then write over the
   // form. Wait until the page stops changing before trusting anything on it.
   async function settled(run, longest = 9000, quiet = 1600) {
@@ -277,6 +334,8 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
   async function complete(run, { policy, answers, reviewed }, authorize) {
     run.busy = true;
     run.paused = false;
+    run.unsent = false;
+    run.message = undefined;
     run.touched = Date.now();
     const needs = (message, questions) => {
       run.paused = true;
@@ -293,6 +352,14 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       run.terms = policy.mode === "submit" && policy.terms === true;
       run.given = answers;
       if (reviewed) {
+        // They may have sent it themselves while they had control.
+        if (await run.browser.done?.()) {
+          store.claimApplication(run.owner, run.jobId);
+          run.attempted = true;
+          run.phase = "submitted";
+          run.confirmed = true;
+          return state(run);
+        }
         // The person saw the whole form before giving it back, so what is on
         // it now is their answer.
         const seen = await run.browser.read();
@@ -348,12 +415,14 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       for (let i = 0; i < 90; i++) {
         const raw = await run.browser.read();
         assertActive(run);
-        if (raw.blocked)
+        if (raw.blocked) {
+          run.phase = "manual";
           return needs(
             raw.blocked === "sign-in"
               ? "Sign in on the employer’s site."
               : "Complete the employer’s verification.",
           );
+        }
         run.original ||= new Map(raw.fields.map((f) => [identify(f), f.current]));
         const fields = fieldPlan(raw, profile, run.completed);
         const wanted = fields.filter(
@@ -410,6 +479,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       run.revision++;
       if (raw.blocked) return needs("The employer needs you to verify your identity.");
       const questions = await askable(run, raw);
+      await run.browser.tidy?.(openFields(raw)[0]);
       if (policy.mode !== "submit") return needs("Review your answers and submit when ready.", questions);
       // An optional question can stay blank. A required one, a choice someone
       // else made, or an unidentified control always needs a human.
@@ -564,6 +634,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     handle,
     prepare,
     resume,
+    reopen,
     stop,
     close() {
       clearInterval(cleaner);

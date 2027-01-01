@@ -1,4 +1,4 @@
-import { advance, enqueue, resume } from "./queue.js";
+import { advance, enqueue, reopening, resume } from "./queue.js";
 import { createAgent } from "./agent.js";
 import { createIdentity, authenticate, changePassword } from "./accounts.js";
 import { hash, openStore } from "./store.js";
@@ -306,7 +306,12 @@ export function createApi({
               }
             }
           }
-          const result = await agent.handle(id, selector, action, body);
+          // A paused form comes back filled in, never as an empty page.
+          const past =
+            action === "start" && typeof body.jobId === "string" && reopening(store, id, body.jobId);
+          const result = past
+            ? await agent.reopen(id, selector, { jobId: body.jobId, compact: body.compact, ...past })
+            : await agent.handle(id, selector, action, body);
           if (store.user(key) !== id) throw new Problem("Your session ended.", 401);
           return send(result);
         }

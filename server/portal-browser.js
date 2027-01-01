@@ -2,6 +2,8 @@ import { Problem } from "./sources.js";
 import { controls, inspectForm, identify, agrees, sameChoice, typed } from "./form.js";
 import { normalized } from "../src/app/domain.js";
 
+// Requests made by a human check. None of them carries an application.
+const checks = /hcaptcha\.com$|recaptcha|gstatic|google\.com$|cloudflare\.com$|recruiteecdn\.com$/;
 // Public ATS forms and the assets those portals use. No access to another
 // browser profile, arbitrary URLs, local services, pop-ups or downloads.
 const assets = new Set([
@@ -22,13 +24,31 @@ const assets = new Set([
   "www.recaptcha.net",
   "www.google.com",
   "challenges.cloudflare.com",
+  // Résumés go to these addresses, and Greenhouse checks emails on its own.
+  "ashbyhq-infra-prd-main-app-uploaded-files-us-east-1.s3.us-east-1.amazonaws.com",
+  "grnhse-prod-jben-us-west-2.s3.us-west-2.amazonaws.com",
+  "email-address-validator.us.greenhouse.io",
 ]);
+// Greenhouse shows a form on one address and receives it on another.
+const receiver = "boards.greenhouse.io";
+function received(target, url, finishing) {
+  if (target.hostname !== "job-boards.greenhouse.io" || url.origin !== "https://" + receiver) return false;
+  if (url.pathname === "/uncacheable_attributes/presigned_fields") return true;
+  const { searchParams: q, pathname } = target;
+  const path =
+    pathname === "/embed/job_app"
+      ? "/embed/" + q.get("for") + "/jobs/" + q.get("token")
+      : pathname.replace(/\/$/, "");
+  return finishing && url.pathname === path;
+}
 export const portalHosts = (target) => [
   ...new Set([
     target.hostname,
     ...assets,
     "hcaptcha.com",
     "*.hcaptcha.com",
+    "*.challenges.cloudflare.com",
+    ...(target.hostname === "job-boards.greenhouse.io" ? [receiver] : []),
     "*.cdn.greenhouse.io",
     "*.recruiteecdn.com",
   ]),
@@ -56,7 +76,8 @@ export function allowedRequest(target, url, main = false, finishing = false) {
   return (
     url.origin === target.origin ||
     assets.has(url.hostname) ||
-    /(^|\.)hcaptcha\.com$/.test(url.hostname) ||
+    received(target, url, finishing) ||
+    /(^|\.)hcaptcha\.com$|\.challenges\.cloudflare\.com$/.test(url.hostname) ||
     /\.cdn\.greenhouse\.io$|\.recruiteecdn\.com$/.test(url.hostname)
   );
 }
@@ -129,6 +150,9 @@ export async function openPortal(targetUrl, options = {}) {
     page.setDefaultTimeout(4000);
     let finishing = false,
       native = false,
+      pressed = false,
+      held = null,
+      sends = [],
       rejected = false;
     const windowSession = headless ? null : await context.newCDPSession(page);
     const windowId = windowSession && (await windowSession.send("Browser.getWindowForTarget")).windowId;
@@ -143,6 +167,8 @@ export async function openPortal(targetUrl, options = {}) {
     if (!headless) await showWindow(false);
     page.on("popup", (child) => child.close().catch(() => {}));
     page.on("download", (download) => download.cancel().catch(() => {}));
+    // Injected by the isolated test harness only, never supplied via HTTP.
+    const pass = (route) => (options.route ? options.route(route) : route.continue());
     await context.routeWebSocket("**/*", (socket) => socket.close());
     await context.route("**/*", async (route) => {
       const req = route.request();
@@ -152,6 +178,17 @@ export async function openPortal(targetUrl, options = {}) {
         if (req.resourceType() === "font") return await route.abort();
         const url = new URL(req.url());
         const main = req.isNavigationRequest() && req.frame() === page.mainFrame();
+        const sending =
+          (main || !["GET", "HEAD", "OPTIONS"].includes(req.method())) &&
+          !checks.test(url.hostname) &&
+          allowedRequest(target, url, main, true);
+        // The page is sending by itself, after the person passed a check or
+        // long after the click. It waits until the one attempt is reserved.
+        if (sending && pressed && !finishing && !native) {
+          if (held) return await route.abort();
+          held = route;
+          return;
+        }
         if (
           !allowedRequest(target, url, main, finishing || native) ||
           (main && req.method() !== "GET" && !finishing && !native)
@@ -159,9 +196,8 @@ export async function openPortal(targetUrl, options = {}) {
           if (main) rejected = true;
           return await route.abort();
         }
-        // Injected by the isolated test harness only, never supplied via HTTP.
-        if (options.route) return await options.route(route);
-        return await route.continue();
+        if (sending) sends.push(req);
+        return await pass(route);
       } catch {
         await route.abort().catch(() => {});
       }
@@ -272,7 +308,14 @@ export async function openPortal(targetUrl, options = {}) {
       attached();
       await locate(field).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     }
+    async function forget() {
+      const route = held;
+      pressed = false;
+      held = null;
+      await route?.abort().catch(() => {});
+    }
     async function write(field, value, file) {
+      await forget();
       await focus(field);
       const handle = await locate(field).elementHandle();
       try {
@@ -296,6 +339,9 @@ export async function openPortal(targetUrl, options = {}) {
           value = await choose(handle, value);
         } else if (field.type === "select-one") {
           await handle.selectOption({ value });
+        } else if (field.code) {
+          await handle.focus();
+          await page.keyboard.type(value, { delay: 30 });
         } else if (field.type === "checkbox" || field.type === "radio") {
           // A styled choice is clicked through its label, like a person would.
           await handle.setChecked(value, { timeout: 1200 }).catch(async () => {
@@ -434,6 +480,83 @@ export async function openPortal(targetUrl, options = {}) {
         await page.keyboard.press("Escape").catch(() => {});
       }
     }
+    // What the page itself says is wrong, so a person knows what to fix.
+    async function complaint() {
+      const raw = await read();
+      if (raw.blocked) return "Complete the employer’s verification to send this application.";
+      const { n, text } = await page.evaluate((controls) => {
+        const shown = (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        const all = [...document.querySelectorAll(controls)];
+        const words = [...document.querySelectorAll('[role=alert],[class*="error" i]')]
+          .filter(shown)
+          .map((el) => el.innerText.replace(/\s+/g, " ").trim());
+        return {
+          n: all.findIndex((el) => el.matches(":invalid,[aria-invalid=true]")),
+          text: words.find((t) => t.length > 3 && t.length < 160) || "",
+        };
+      }, controls);
+      const field = raw.fields.find((f) => f.n === n);
+      if (field) {
+        await focus(field).catch(() => {});
+        return "The employer still needs “" + (field.question || field.label).slice(0, 90) + "”.";
+      }
+      return text
+        ? "The employer’s form says: “" + text + "”"
+        : "The employer still needs some answers. Check the required fields.";
+    }
+    const thanks = page.getByText(
+      /^.{0,60}(?:application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)|(?:thank you|thanks) for (?:your application|applying)|we(?: have|[’']ve)? received your application)/i,
+    );
+    async function done() {
+      if (
+        !(await thanks
+          .first()
+          .isVisible()
+          .catch(() => false))
+      )
+        return false;
+      const { canReview, fields } = await read();
+      return !canReview && !fields.some((f) => f.required);
+    }
+    // Watch what the page really does. True means the employer confirmed it.
+    // "unsent" means nothing left this browser, or the employer refused it, so
+    // a person can fix the form. Anything else may have arrived: never repeat it.
+    async function outcome() {
+      const started = Date.now();
+      let statuses = [];
+      for (;;) {
+        await page.waitForTimeout(250);
+        try {
+          if (await done()) return true;
+          if (!sends.length && (await read()).blocked) break;
+        } catch {
+          /* The page is moving to its next step. */
+        }
+        statuses = await Promise.all(
+          sends.map((req) =>
+            Promise.race([
+              req.response().then((r) => r?.status() || 0),
+              new Promise((resolve) => setTimeout(resolve, 50, null)),
+            ]).catch(() => 0),
+          ),
+        );
+        const waited = Date.now() - started;
+        if (waited > 30000 || (waited > 12000 && !statuses.includes(null))) break;
+      }
+      let here = false;
+      try {
+        const { blocked, canReview, fields } = await read();
+        here =
+          samePosting(target, new URL(page.url())) &&
+          (blocked === "verification" || canReview || fields.some((f) => f.required));
+      } catch {
+        /* A page that moved on, or lost its form, may have been sent. */
+      }
+      if (!here || !statuses.every((code) => code >= 400 && code < 500)) return false;
+      finishing = false;
+      pressed = true;
+      return "unsent";
+    }
     // The one button that sends this form, as the same reading of the page found it.
     const buttonIn = (state) => page.locator("button,input[type=submit]").nth(state.submitAt);
     async function review() {
@@ -441,13 +564,14 @@ export async function openPortal(targetUrl, options = {}) {
       if (state.blocked || !state.canReview)
         throw new Problem("Finish this step in the employer’s application window.");
       const button = buttonIn(state);
-      if (!(await button.evaluate((el) => !el.form || el.form.checkValidity()))) {
-        const invalid = page
-          .locator("input:invalid:visible,select:invalid:visible,textarea:invalid:visible")
-          .first();
-        if (await invalid.count()) await invalid.scrollIntoViewIfNeeded();
-        throw new Problem("The employer still needs some answers. Check the required fields.");
-      }
+      // Only a form the browser itself would refuse to send is stopped here.
+      const ready = (el) =>
+        !el.form ||
+        el.form.noValidate ||
+        el.formNoValidate ||
+        el.type !== "submit" ||
+        el.form.checkValidity();
+      if (!(await button.evaluate(ready))) throw new Problem(await complaint());
       await uncover();
       await button.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
       // Make sure the click will land before the one attempt is used.
@@ -477,30 +601,74 @@ export async function openPortal(targetUrl, options = {}) {
         );
       },
       async handoff(show) {
+        // They may have sent it and landed on the employer's thank-you page.
+        if (native && !show && !samePosting(target, new URL(page.url()))) finishing = true;
         if (!show) attached();
+        // A small preview is no use as someone's own window.
+        if (show) await page.setViewportSize({ width: 924, height: 684 });
         await showWindow(show);
         native = show;
+      },
+      complaint,
+      done,
+      // Leave the page ready to use: nothing focused, and the first open
+      // question in view.
+      async tidy(field) {
+        await page.evaluate(() => document.activeElement?.blur?.());
+        if (field) await focus(field);
+      },
+      // A click on the picture. It answers the employer's check, or finds the
+      // field at that point so it can be edited.
+      async tap(x, y) {
+        const { width, height } = page.viewportSize();
+        const at = [x * width, y * height];
+        if ((await read()).blocked !== "verification")
+          return {
+            n: await page.evaluate(
+              ([x, y, controls]) => {
+                let el = document.elementFromPoint(x, y);
+                let found = el?.closest(controls) || el?.closest("label")?.control;
+                for (let i = 0; el && !found && i < 4; i++, el = el.parentElement) {
+                  const inside = el.querySelectorAll(controls);
+                  if (inside.length > 1) break;
+                  found = inside[0];
+                }
+                return [...document.querySelectorAll(controls)].indexOf(found);
+              },
+              [...at, controls],
+            ),
+          };
+        await page.mouse.click(...at);
+        const started = Date.now();
+        for (let open = true; !held && Date.now() - started < (open ? 1200 : 12000);) {
+          await page.waitForTimeout(200);
+          open = !!(await read()).blocked;
+        }
+        return { holding: !!held };
+      },
+      // Let the waiting request go, once its attempt is reserved.
+      async send() {
+        if (!held) return "unsent";
+        const route = held;
+        held = null;
+        pressed = false;
+        finishing = true;
+        sends = [route.request()];
+        await pass(route);
+        return outcome();
       },
       async submit() {
         // One click after a server-side reservation and a matching review.
         // A failed or ambiguous response is never an instruction to retry.
         const state = await read();
-        if (state.blocked || !state.canReview) return false;
-        const button = await buttonIn(state).elementHandle();
+        if (state.blocked || !state.canReview) return "unsent";
+        const button = buttonIn(state);
+        await forget();
         finishing = true;
-        await button.click({ timeout: 5000 });
-        try {
-          await page
-            .getByText(
-              /^.{0,60}(?:application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)|(?:thank you|thanks) for (?:your application|applying)|we(?: have|[’']ve)? received your application)/i,
-            )
-            .first()
-            .waitFor({ state: "visible", timeout: 12000 });
-          attached();
-          return !(await button.isVisible().catch(() => false));
-        } catch {
-          return false;
-        }
+        sends = [];
+        // A click that failed part-way may still have landed, so look either way.
+        await button.click({ timeout: 5000 }).catch(() => {});
+        return outcome();
       },
     };
   } catch (e) {

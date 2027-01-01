@@ -6,7 +6,7 @@ import { portalTarget } from "../src/app/portal.js";
 import { portalHosts } from "./portal-browser.js";
 import { details, Problem } from "./sources.js";
 
-const lifetime = 8 * 60_000;
+const lifetime = 15 * 60_000;
 const files = [
   "server/agent.js",
   "server/portal-browser.js",
@@ -91,7 +91,8 @@ async function call(box, params) {
     const bytes = await box.readFileToBuffer({ path: "reply-" + id }, finite(15000));
     if (!bytes || bytes.length > 3_000_000) throw expired();
     const result = JSON.parse(bytes);
-    if (result.error) throw new Problem(result.error, result.status);
+    if (result.error)
+      throw Object.assign(new Problem(result.error, result.status), { unsent: result.unsent === true });
     return result.value;
   } catch (e) {
     if (e instanceof Problem) throw e;
@@ -228,16 +229,17 @@ export function cloudBrowser(store, { secret, driver = Sandbox, readBoard }) {
         throw new Problem("This submission was already attempted. Check your email.", 409);
       if (action === "attach") Object.assign(request, formData(store, owner, ref.jobId, body.document));
       if (action === "fill") Object.assign(request, formData(store, owner, ref.jobId));
-      if (action === "submit") {
-        if (body.confirm !== true || body.jobId !== ref.jobId || !body.review)
+      if (["submit", "send"].includes(action)) {
+        const sending = action === "send";
+        if (body.confirm !== true || body.jobId !== ref.jobId || (!sending && !body.review))
           throw new Problem("Review the application before submitting.", 409);
         const current = await call(box, { route: "status", body: { token: ref.token } });
         if (
           current.phase !== "manual" ||
-          current.review !== body.review ||
           current.revision !== body.revision ||
-          current.blocked ||
-          !current.canReview
+          (sending
+            ? !current.holding
+            : current.review !== body.review || current.blocked || !current.canReview)
         )
           throw new Problem("Check this form again before submitting.", 409);
         // The durable reservation must win before the remote machine can click.
@@ -247,12 +249,27 @@ export function cloudBrowser(store, { secret, driver = Sandbox, readBoard }) {
         request.authorized = true;
       }
     }
-    const view = await call(box, request);
+    let view;
+    try {
+      view = await call(box, request);
+    } catch (e) {
+      // The page refused before pressing anything. Its owner can carry on.
+      if (!request.authorized || !e.unsent) throw e;
+      view = { ...(await call(box, { route: "status", body: { token: ref.token } })), message: e.message };
+      view.unsent = true;
+    }
+    if (view.unsent && request.authorized) store.releaseApplication(owner, ref.jobId);
     return { ...view, token: body.token, until: ref.until };
+  }
+  async function reopen(owner, session, options) {
+    const { token } = await launch(owner, session, options);
+    const { background, ...view } = await handle(owner, session, "status", { token });
+    return view;
   }
   return {
     handle,
     prepare: launch,
+    reopen,
     resume,
     close() {},
     async stop(owner, session) {
