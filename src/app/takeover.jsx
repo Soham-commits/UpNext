@@ -359,8 +359,10 @@ export function ApplicationSignal({ suppressed }) {
       .then((ok) => ok && toast("Applied to " + job.company + ". The employer confirmed it."));
   }, [confirmed.join()]);
   const stuckIds = new Set(stuck.map((s) => s.job.id));
+  // Only an application that may have been sent is worth a pop-up. A job on a
+  // site UpNext can't apply to was added as a reminder, and waits under the bell.
   const notices = (user.tasks || [])
-    .filter((t) => !stuckIds.has(t.job))
+    .filter((t) => !stuckIds.has(t.job) && t.status === "attempted")
     .map((t) => taskNotice(data, t))
     .filter((n) => n && !n.read && n.manual);
   const key = notices.map((n) => n.id).join();
@@ -379,6 +381,8 @@ export function ApplicationSignal({ suppressed }) {
   const selected = notices.find((n) => n.id === current);
   const target = selected && data.tracks.find((t) => t.job.id === selected.job)?.job;
   if (suppressed || !target || quiet || dialog) return null;
+  const seenAll = (ids) =>
+    save((d) => ({ ...d, seenApplications: [...ids, ...(d.seenApplications || [])].slice(0, 300) }));
   return (
     <div class="app-signal" role="status" aria-live="polite" key={current}>
       <button
@@ -387,10 +391,7 @@ export function ApplicationSignal({ suppressed }) {
           show(null);
           if (notices.length > 1) go("notifications");
           else {
-            save((d) => ({
-              ...d,
-              seenApplications: [current, ...(d.seenApplications || [])].slice(0, 300),
-            }));
+            seenAll([current]);
             openJob(target, selected.id.endsWith("-needs"));
           }
         }}
@@ -398,13 +399,20 @@ export function ApplicationSignal({ suppressed }) {
         <Bell />
         <span>
           <strong>
-            {notices.length > 1 ? plural(notices.length, "application") + " need you" : selected.title}
+            {notices.length > 1 ? plural(notices.length, "application") + " to check" : selected.title}
           </strong>
           <small>{notices.length > 1 ? "See all in Notifications" : target.title}</small>
         </span>
         <ArrowRight />
       </button>
-      <IconButton icon={X} label="Dismiss application alert" onClick={() => show(null)} />
+      <IconButton
+        icon={X}
+        label="Dismiss application alert"
+        onClick={() => {
+          show(null);
+          seenAll(notices.map((n) => n.id));
+        }}
+      />
     </div>
   );
 }

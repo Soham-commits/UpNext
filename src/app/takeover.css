@@ -95,3 +95,22 @@
 .takeover.live .agent-rail {
   padding-inline: 18px;
 }
+
+.note-row.yours {
+  flex-wrap: wrap;
+  gap: 0;
+  padding-bottom: 16px;
+}
+.note-row.yours .option-row {
+  flex-basis: 100%;
+}
+.note-row.yours .actions {
+  margin: 0 0 0 36px;
+  gap: 8px;
+}
+@media (max-width: 779px) {
+  .note-row.yours .actions {
+    margin-left: 0;
+    flex-wrap: nowrap;
+  }
+}

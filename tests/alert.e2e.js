@@ -19,7 +19,7 @@ after(async () => {
   site?.server.close();
 });
 
-test("the application alert stays clear of the controls, and an old tab loads a new version", async (t) => {
+test("the application alert stays clear of the controls, its jobs settle in one tap, and an old tab updates", async (t) => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   t.after(() => page.context().close());
   page.setDefaultTimeout(15000);
@@ -28,16 +28,29 @@ test("the application alert stays clear of the controls, and an old tab loads a 
       json: { jobs: samples, total: samples.length, failed: [], checkedAt: new Date().toISOString() },
     }),
   );
+  // Saving answers with the same account, so the made-up applications stay in it.
+  let account;
+  await page.route("**/api/state", (route) => {
+    const { data } = route.request().postDataJSON();
+    account = { ...account, data, version: account.version + 1 };
+    return route.fulfill({ json: account });
+  });
   await page.route("**/api/start", async (route) => {
     const response = await route.fetch();
     const json = await response.json();
-    const jobs = [0, 1].map((n) => ({ ...samples[n], id: "himalayas-india-" + n, url: "" }));
+    const jobs = [0, 1, 2].map((n) => ({
+      ...samples[n],
+      id: "himalayas-india-" + n,
+      url: "https://himalayas.app/companies/test/jobs/" + n,
+    }));
     const updated = new Date().toISOString();
     json.data.automation = { mode: "submit", document: "", terms: false, writes: true };
     json.data.tracks = jobs.map((job) => ({ job, stage: "Preparing", history: [], updated }));
-    json.tasks = jobs.map(({ id }) => ({
-      ...{ job: id, task: id, status: "needs", message: "Not applied.", updated: Date.now() },
+    json.tasks = jobs.map(({ id }, n) => ({
+      ...{ job: id, task: id, message: "Test message.", updated: Date.now() },
+      status: n ? "attempted" : "needs",
     }));
+    account = json;
     await route.fulfill({ response, json });
   });
   await page.goto(origin + "/app/#jobs");
@@ -47,7 +60,8 @@ test("the application alert stays clear of the controls, and an old tab loads a 
   await page.getByLabel("Passphrase", { exact: true }).fill("Private offline test profile");
   await page.getByRole("button", { name: "Create profile", exact: true }).click();
   await page.locator('.swipe-card[data-depth="0"]').waitFor();
-  await page.locator(".app-signal").waitFor();
+  // The job UpNext can't apply to is a reminder, so it isn't counted here.
+  await page.locator(".app-signal").getByText("2 applications to check").waitFor();
   for (const [width, height] of [
     [1440, 900],
     [1440, 760],
@@ -76,6 +90,40 @@ test("the application alert stays clear of the controls, and an old tab loads a 
     if (width >= 1180) assert.deepEqual(covered, [], "at " + width);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  // Dismissing it is remembered, and each one can be settled in one tap.
+  await page.getByRole("button", { name: "Dismiss application alert" }).click();
+  await page.locator(".app-signal").waitFor({ state: "detached" });
+  await page.waitForFunction(() => !document.querySelector("[aria-busy=true]"));
+  assert.equal(account.data.seenApplications.length, 2);
+  await page.evaluate(() => (location.hash = "#notifications"));
+  await page.getByRole("button", { name: "I applied at Orbit Studio" }).waitFor();
+  assert.match(
+    await page.getByRole("link", { name: "Open posting at Orbit Studio" }).getAttribute("href"),
+    /^https:\/\/himalayas\.app\//,
+  );
+  for (const [width, height] of [
+    [390, 844],
+    [1440, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (process.env.UPNEXT_QA_DIR)
+      await page.screenshot({ path: process.env.UPNEXT_QA_DIR + "/yours-" + width + ".png" });
+  }
+  await page.getByRole("button", { name: "I applied at Orbit Studio" }).click();
+  await page.getByRole("button", { name: "I applied at Orbit Studio" }).waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "It went through at Fold Press" }).click();
+  await page.getByRole("button", { name: "It went through at Fold Press" }).waitFor({ state: "detached" });
+  assert.deepEqual(
+    account.data.tracks.map((t) => t.stage),
+    ["Applied", "Applied", "Preparing"],
+  );
+  await page.getByRole("button", { name: "Remove Financial Analyst at Common Forms" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
+  await page
+    .getByRole("button", { name: "It went through at Common Forms" })
+    .waitFor({ state: "detached" });
+  await page.evaluate(() => (location.hash = "#jobs"));
   // A newer build is noticed when someone comes back to the tab.
   await page.evaluate(() => {
     window.old = true;

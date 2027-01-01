@@ -47,6 +47,7 @@ import {
 } from "./parts.jsx";
 import { api, localDateTime, timeLabel } from "./client.js";
 import {
+  webLink,
   followUps,
   stages,
   dateKey,
@@ -186,12 +187,16 @@ export function Home() {
     waiting(true);
     failed(false);
     report(null);
-    api("jobs", { ...q, inApp }, {
-      signal: c.signal,
-      onProgress: (p) => {
-        if (!c.signal.aborted) report(p);
+    api(
+      "jobs",
+      { ...q, inApp },
+      {
+        signal: c.signal,
+        onProgress: (p) => {
+          if (!c.signal.aborted) report(p);
+        },
       },
-    })
+    )
       .then((result) => {
         if (!c.signal.aborted) setFeed(asFeed(result, q, inApp));
       })
@@ -440,8 +445,34 @@ export function Tracker() {
     </>
   );
 }
+function YourTurn({ job, sent, busy, setStage, open }) {
+  const url = webLink(job.applyUrl) || webLink(job.url);
+  return (
+    <div class="actions">
+      {url && (
+        <Button external kind="outline" href={url} aria-label={"Open posting at " + job.company}>
+          {sent ? "Open posting" : "Apply there"}
+        </Button>
+      )}
+      <Button
+        kind="outline"
+        disabled={busy}
+        onClick={() => setStage(job, "Applied", true)}
+        aria-label={(sent ? "It went through at " : "I applied at ") + job.company}
+      >
+        {sent ? "It went through" : "I applied"}
+      </Button>
+      <IconButton
+        icon={Trash2}
+        label={"Remove " + job.title + " at " + job.company}
+        disabled={busy}
+        onClick={() => open({ kind: "remove", job })}
+      />
+    </div>
+  );
+}
 export function Notifications() {
-  const { data, save, go, saving, user, openJob, open } = useApp();
+  const { data, save, go, saving, user, openJob, open, setStage } = useApp();
   const [filter, set] = useState("All");
   const list = inbox(data, user.tasks);
   const visit = (id, to) => {
@@ -451,6 +482,13 @@ export function Notifications() {
     if (paused && portalTarget(job)) open({ kind: "takeover", job: job.id });
     else if (paused) openJob(job, true);
     else go(to);
+  };
+  // What only the person can settle: a site UpNext can't apply to, or a form it
+  // sent that never showed a confirmation.
+  const yours = (n) => {
+    const job = n.manual && data.tracks.find((t) => t.job.id === n.job)?.job;
+    const sent = user.tasks?.some((t) => t.job === n.job && t.status === "attempted");
+    return job && (sent || !portalTarget(job)) ? { job, sent } : null;
   };
   const future = reminders(data.tracks).filter((t) => t.reminder > dateKey());
   const read = (id, to) =>
@@ -492,7 +530,7 @@ export function Notifications() {
           {shown.length ? (
             <div class="panel list-panel">
               {shown.map((n) => (
-                <div class="note-row" key={n.id}>
+                <div class={"note-row" + (yours(n) ? " yours" : "")} key={n.id}>
                   <button
                     type="button"
                     class={"option-row" + (n.read ? "" : " unread")}
@@ -506,7 +544,8 @@ export function Notifications() {
                     </span>
                     <ChevronRight />
                   </button>
-                  {!n.read && (
+                  {yours(n) && <YourTurn {...yours(n)} busy={saving} setStage={setStage} open={open} />}
+                  {!n.read && !yours(n) && (
                     <IconButton icon={Check} label={"Mark read: " + n.title} onClick={() => read(n.id)} />
                   )}
                 </div>
