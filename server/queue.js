@@ -3,6 +3,7 @@ import { filterJob, nearMatch, sameJob, makeTrack, moveTrack } from "../src/app/
 import { portalTarget } from "../src/app/portal.js";
 import { queryOf, details, Problem } from "./sources.js";
 import { hash } from "./store.js";
+import { atOnce, keptOpen } from "./agent.js";
 import { aiFor } from "./ai.js";
 import { writeAnswers } from "./writer.js";
 
@@ -33,15 +34,51 @@ const allowed = (db, owner, session) =>
     : db.signedIn(owner, session);
 const pause = (n) => new Promise((resolve) => setTimeout(resolve, 60 + n * 90 + Math.random() * 120));
 const waiting = "Waiting for its turn.";
-// Forms filled at once, and finished pages kept open for their owner. More
-// than this and a paused page closes. Handing it back opens it again.
-const atOnce = 3;
-const keptOpen = 4;
 
 // A right swipe authorizes work on exactly one signed posting. A background
 // task owns no long-lived account credentials. Reopening an old task or just
 // visiting a URL never starts another application.
 export async function enqueue(context) {
+  admit(context);
+  await launch(context);
+  return context.store.get(context.owner);
+}
+
+// The jobs someone confirmed in one list. Each goes through exactly the same
+// checks as a swipe, and one that fails them is left out with its reason.
+export const mostAtOnce = 30;
+export async function enqueueAll(context) {
+  const { store, owner, body } = context;
+  const { jobs } = body;
+  if (
+    !Array.isArray(jobs) ||
+    !jobs.length ||
+    jobs.length > mostAtOnce ||
+    jobs.some((job) => typeof job?.id !== "string") ||
+    new Set(jobs.map((job) => job.id)).size !== jobs.length
+  )
+    throw new Problem("Choose between 1 and " + mostAtOnce + " jobs.");
+  const { data, version } = store.get(owner);
+  if (version !== body.version)
+    throw new Problem("Your workspace changed on another device. Reload to see the latest version.", 409);
+  if (body.mode !== "submit" || data.automation?.mode !== "submit")
+    throw new Problem("Turn on Auto apply first.", 403);
+  const batch = Date.now() + "-" + randomUUID().slice(0, 8);
+  const skipped = [];
+  for (const job of jobs)
+    try {
+      if (!portalTarget(job)) throw new Problem("UpNext can’t apply on this site.");
+      admit({ ...context, body: { ...body, job, version: store.get(owner).version } }, batch);
+    } catch (e) {
+      // Without a yes, or with settings that changed, none of them may go.
+      if (!(e instanceof Problem) || e.status === 403) throw e;
+      skipped.push({ id: job.id, reason: e.message });
+    }
+  if (skipped.length < jobs.length) await launch(context);
+  return { ...store.get(owner), skipped };
+}
+
+function admit(context, batch) {
   const { store, owner, session, body } = context;
   const account = store.get(owner);
   const { data } = account;
@@ -94,10 +131,11 @@ export async function enqueue(context) {
     session,
     status: canFill ? "queued" : "needs",
     message: canFill ? waiting : handoff,
-    request: { query, policy, compact: body.compact === true, consent: signature(data), answers: [] },
+    request: {
+      ...{ query, policy, compact: body.compact === true, consent: signature(data), answers: [] },
+      ...(batch ? { batch } : {}),
+    },
   });
-  await launch(context);
-  return store.get(owner);
 }
 
 // Put the openings a routine just found in line. The search already matched
@@ -107,6 +145,7 @@ export function enqueueFound(store, owner, routine, session = standing + routine
   const policy = data.automation;
   if (!["fill", "submit"].includes(policy?.mode)) return 0;
   if (policy.document && !documents.some((doc) => doc.id === policy.document)) return 0;
+  const batch = Date.now() + "-" + randomUUID().slice(0, 8);
   let count = 0;
   for (const { id } of routine.results || []) {
     const job = data.tracks.find((t) => t.job.id === id && t.stage === "Preparing")?.job;
@@ -119,7 +158,7 @@ export function enqueueFound(store, owner, routine, session = standing + routine
       message: waiting,
       request: {
         ...{ query: queryOf(routine.query), policy, exact: true },
-        ...{ compact: false, consent: signature(data), answers: [] },
+        ...{ compact: false, consent: signature(data), answers: [], batch },
       },
     });
     count++;
@@ -222,7 +261,9 @@ export async function advance(context) {
 // whenever a place is free, and each finished form starts the next.
 async function launch(context, since = context.since || Date.now()) {
   const { store, owner, background } = context;
-  const rows = store.claimWaiting(owner, atOnce, (session) => allowed(store, owner, session));
+  const rows = store.claimWaiting(owner, atOnce(!!context.hosted), (session) =>
+    allowed(store, owner, session),
+  );
   await store.persist?.();
   for (const row of rows)
     background(
@@ -343,6 +384,7 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
     const job = data?.tracks.find((t) => t.job.id === jobId)?.job;
     if (!job) throw changed();
     const fits = exact ? (j, q) => q.sources.includes(j.board) && filterJob(j, q) : validFor;
+    if (!token) agent.warm?.();
     const current = await details(job.board, job.listingId, readBoard, { fresh: true, hint: job.url });
     if (
       !fits(current, query) ||
@@ -397,12 +439,7 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
       prepared = await fill(false);
       token = prepared.token;
     }
-    const confirmed = () =>
-      finish(
-        "The employer displayed a confirmation. Review the result and update your tracker.",
-        "",
-        "confirmed",
-      );
+    const confirmed = () => finish("The employer confirmed this application.", "", "confirmed");
     // They sent it themselves before giving the page back.
     if (prepared.confirmed) return void (await confirmed());
     if (policy.mode !== "submit" || !prepared.review) {

@@ -1,5 +1,6 @@
 import { hosted } from "./environment.js";
-import { ApplicationSignal, Takeover } from "./takeover.jsx";
+import { ApplicationSignal, PendingQuestions, Takeover } from "./takeover.jsx";
+import { FinishSetup } from "./setup-apply.jsx";
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "preact/hooks";
 import { Check, X } from "lucide-preact";
 import { api, documentBlob, isActive } from "./client.js";
@@ -232,7 +233,7 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
   // because everything it can apply to has been decided.
   const [otherSites, showOtherSites] = useState(null);
   const [recent, remember] = useState(null);
-  const formRequest = useRef(initial.pending && page === "apply" ? arg : "");
+  const formRequest = useRef(initial.pending?.change && page === "apply" ? arg : "");
   const main = useRef(),
     back = useRef("jobs"),
     returnToJob = useRef(""),
@@ -281,7 +282,8 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
       }
     : persist;
   useEffect(() => {
-    if (initial.pending) persist(initial.pending.change, initial.pending.message);
+    if (initial.pending?.change) persist(initial.pending.change, initial.pending.message);
+    else if (initial.pending?.setup && !initial.data.automation) open({ kind: "setup", welcome: true });
   }, []);
   const { data, documents } = user;
   // Files saved before UpNext kept their words are read once, in this browser.
@@ -590,6 +592,8 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
         />
       )}
       {dialog?.kind === "takeover" && <Takeover key={dialog.job} jobId={dialog.job} live={dialog.live} />}
+      {dialog?.kind === "questions" && <PendingQuestions />}
+      {dialog?.kind === "setup" && <FinishSetup welcome={dialog.welcome} />}
       {dialog?.kind === "command" && <Command />}
       {dialog?.kind === "add" && <AddJob />}
       {["gmail", "ai"].includes(dialog?.kind) && <ConnectDialog kind={dialog.kind} />}

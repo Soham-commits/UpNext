@@ -318,7 +318,7 @@ function useDetails(job) {
   return preview.id === job?.id ? preview : { loading: !!job?.board };
 }
 
-export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
+export function Deck({ jobs, art, more, paging, loadMore, filters, restart, bulk }) {
   const { openJob, save, track, toast, guest, data, q, mutate } = useApp();
   const [flight, hold] = useState(null);
   // A decided card leaves at once. It returns only if the save didn't stick.
@@ -419,39 +419,44 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
     return () => removeEventListener("keydown", key);
   });
   if (!job)
-    return more ? (
-      <div class="loading" role="status">
-        {paging ? (
-          <>
-            <LoaderCircle class="spin" />
-            Looking for more openings…
-          </>
-        ) : (
-          <Button onClick={loadMore}>Load more jobs</Button>
-        )}
-      </div>
-    ) : (
-      <Empty
-        title="You’re caught up"
-        icon={CheckCheck}
-        action={
-          <div class="actions">
-            {restart && (
-              <Button kind="outline" onClick={restart}>
-                Show passed jobs
-              </Button>
-            )}
-            <Button onClick={filters}>Change filters</Button>
-            {!guest && (
-              <Button kind="outline" href="#tracker">
-                Open tracker
-              </Button>
+    return (
+      <>
+        {more ? (
+          <div class="loading" role="status">
+            {paging ? (
+              <>
+                <LoaderCircle class="spin" />
+                Looking for more openings…
+              </>
+            ) : (
+              <Button onClick={loadMore}>Load more jobs</Button>
             )}
           </div>
-        }
-      >
-        You’ve reviewed these openings. Saved jobs and applications are in your tracker.
-      </Empty>
+        ) : (
+          <Empty
+            title="You’re caught up"
+            icon={CheckCheck}
+            action={
+              <div class="actions">
+                {restart && (
+                  <Button kind="outline" onClick={restart}>
+                    Show passed jobs
+                  </Button>
+                )}
+                <Button onClick={filters}>Change filters</Button>
+                {!guest && (
+                  <Button kind="outline" href="#tracker">
+                    Open tracker
+                  </Button>
+                )}
+              </div>
+            }
+          >
+            You’ve reviewed these openings. Saved jobs and applications are in your tracker.
+          </Empty>
+        )}
+        {bulk}
+      </>
     );
   return (
     <div class="deck-layout">
@@ -556,6 +561,7 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
           </span>
         </div>
       </div>
+      {bulk}
     </div>
   );
 }

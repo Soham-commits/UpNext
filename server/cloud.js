@@ -11,6 +11,7 @@ import { advance } from "./queue.js";
 const repeatable = new Set([
   "state",
   "applications",
+  "applications/batch",
   "applications/cancel",
   "applications/next",
   "applications/resume",

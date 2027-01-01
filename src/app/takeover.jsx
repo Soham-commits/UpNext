@@ -15,20 +15,10 @@ import { LiveApplication } from "./agent.jsx";
 import { api } from "./client.js";
 import { hosted } from "./environment.js";
 import { plural, taskNotice, uid } from "./domain.js";
-import { portalTarget } from "./portal.js";
+import { completed, groupQuestions, keyOf, settleApplications, stuckTasks } from "./pending.js";
 import "./takeover.css";
 
 const seenAs = (task) => "application-" + task.task + "-" + task.status;
-// A form UpNext can finish once its owner helps. Other employers only accept
-// applications on their own site, so they wait quietly under the bell.
-export function stuckTasks({ data, user }) {
-  return (user.tasks || []).flatMap((task) => {
-    if (task.status !== "needs") return [];
-    const job = data.tracks.find((t) => t.job.id === task.job && t.stage === "Preparing")?.job;
-    return job && portalTarget(job) ? [{ task, job }] : [];
-  });
-}
-
 function useHandBack(job, task) {
   const { mutate, toast } = useApp();
   return async (details = {}) => {
@@ -109,10 +99,132 @@ function Question({ q, value, change, keep, reuse, documents }) {
   );
 }
 
+// Words written for one employer shouldn't be reused for the next.
+const keptFor = (q, choice) => q.reusable && (choice ?? (q.type !== "textarea" && !q.draft));
+const withAnswers = (profile, reusable) => {
+  const words = new Set(reusable.map((a) => a.question));
+  return { ...profile, answers: [...reusable, ...profile.answers.filter((a) => !words.has(a.question))] };
+};
+const resumeWith = (mutate, { task, job }, details) =>
+  mutate(() =>
+    api("applications/resume", {
+      ...{ jobId: job.id, task: task.task, compact: innerWidth < 780, confirm: true },
+      ...details,
+    }),
+  );
+
+// Everything paused applications still need, on one screen. A question several
+// employers ask is answered once.
+export function PendingQuestions() {
+  const app = useApp();
+  const { documents, close, save, saving, mutate, toast, open, dialogError, data } = app;
+  const stuck = stuckTasks(app);
+  const groups = groupQuestions(stuck);
+  const [values, answer] = useState(() =>
+    Object.fromEntries(groups.filter((g) => g.q.draft).map((g) => [g.key, g.q.draft])),
+  );
+  const [keep, reuse] = useState({});
+  const ready = completed(stuck, values);
+  const asked = (task) => task.questions?.some((q) => q.type !== "site");
+  const manual = stuck.filter(({ task }) => !asked(task) || task.questions.some((q) => q.type === "site"));
+  useEffect(() => {
+    if (!stuck.length) close();
+  }, [stuck.length]);
+  const later = async () => {
+    close();
+    const ids = stuck.map(({ task }) => seenAs(task)).filter((id) => !data.seenApplications?.includes(id));
+    if (ids.length)
+      await save((d) => ({
+        ...d,
+        seenApplications: [...ids, ...(d.seenApplications || [])].slice(0, 300),
+      }));
+  };
+  async function go(e) {
+    e.preventDefault();
+    if (!ready.length) return;
+    const reusable = groups
+      .filter((g) => typeof values[g.key] === "string" && keptFor(g.q, keep[g.key]))
+      .map((g) => ({ id: uid(), question: g.q.question, answer: values[g.key] }));
+    if (reusable.length && !(await save((d) => ({ ...d, profile: withAnswers(d.profile, reusable) }))))
+      return;
+    let count = 0;
+    for (const item of ready) count += await resumeWith(mutate, item, item.details);
+    if (!count) return;
+    toast("UpNext is finishing " + plural(count, "application") + ".");
+    if (count === stuck.length) close();
+  }
+  return (
+    <Modal
+      title="Questions for you"
+      kicker={plural(stuck.length, "application") + " waiting"}
+      close={later}
+      locked={saving}
+      className="takeover pending"
+    >
+      <form class="stack" onSubmit={go}>
+        {groups.length > 0 && (
+          <p class="hint">Answer each once. UpNext finishes every form that was waiting for it.</p>
+        )}
+        {groups.map(({ key, q, jobs }) => (
+          <div class="pending-question" key={key}>
+            <Question
+              q={q}
+              documents={documents}
+              value={values[key]}
+              change={(value) => answer((prev) => ({ ...prev, [key]: value }))}
+              keep={!!keptFor(q, keep[key])}
+              reuse={(on) => reuse((prev) => ({ ...prev, [key]: on }))}
+            />
+            <small class="hint">
+              {jobs.length > 1 ? "Asked by " + plural(jobs.length, "application") + ": " : "For "}
+              {jobs
+                .slice(0, 4)
+                .map((job) => job.title + " at " + job.company)
+                .join(", ")}
+              {jobs.length > 4 ? " and " + (jobs.length - 4) + " more" : ""}
+            </small>
+          </div>
+        ))}
+        {manual.length > 0 && (
+          <div class="pending-manual">
+            {groups.length > 0 && <h3>Only you can finish these</h3>}
+            {manual.map(({ task, job }) => (
+              <div class="split" key={task.task}>
+                <span>
+                  <strong>{job.company}</strong>
+                  <small>{task.message}</small>
+                </span>
+                <Button
+                  kind="outline sm"
+                  onClick={() => open({ kind: "takeover", job: job.id })}
+                  aria-label={"Take over " + job.title + " at " + job.company}
+                >
+                  Take over
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+        <ErrorText>{dialogError}</ErrorText>
+        <div class="takeover-actions">
+          {groups.length > 0 && (
+            <Button type="submit" arrow busy={saving} disabled={!ready.length}>
+              {ready.length ? "Continue " + plural(ready.length, "application") : "Continue"}
+            </Button>
+          )}
+          <Button kind="outline" onClick={later} disabled={saving}>
+            Later
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 // Take control of one paused application without leaving the deck.
 export function Takeover({ jobId, live: startLive }) {
   const app = useApp();
-  const { data, user, documents, close, save, saving, setStage, dialogError } = app;
+  const { data, user, documents, close, save, saving, mutate, setStage, dialogError } = app;
   const task = user.tasks?.find((t) => t.job === jobId);
   const track = data.tracks.find((t) => t.job.id === jobId);
   const job = track?.job;
@@ -134,8 +246,7 @@ export function Takeover({ jobId, live: startLive }) {
   const complete = askable.length > 0 && !site && askable.every((q) => answers[q.key] !== undefined);
   const others = stuckTasks(app).filter((s) => s.job.id !== jobId).length;
   const drafted = askable.some((q) => q.draft);
-  // Words written for one employer shouldn't be reused for the next.
-  const kept = (q) => q.reusable && (keep[q.key] ?? (q.type !== "textarea" && !q.draft));
+  const kept = (q) => keptFor(q, keep[q.key]);
   const later = async () => {
     close();
     const id = seenAs(task);
@@ -145,20 +256,22 @@ export function Takeover({ jobId, live: startLive }) {
   const give = async () => {
     const reusable = askable.filter((q) => kept(q) && typeof answers[q.key] === "string");
     if (reusable.length || always) {
-      const words = new Set(reusable.map((q) => q.question));
       const ok = await save((d) => ({
         ...d,
         ...(always && d.automation ? { automation: { ...d.automation, writes: true } } : {}),
-        profile: {
-          ...d.profile,
-          answers: [
-            ...reusable.map((q) => ({ id: uid(), question: q.question, answer: answers[q.key] })),
-            ...d.profile.answers.filter((a) => !words.has(a.question)),
-          ],
-        },
+        profile: withAnswers(
+          d.profile,
+          reusable.map((q) => ({ id: uid(), question: q.question, answer: answers[q.key] })),
+        ),
       }));
       if (!ok) return;
     }
+    // Others that were only waiting for the same answers can carry on too.
+    const shared = Object.fromEntries(reusable.map((q) => [keyOf({ task, job }, q), answers[q.key]]));
+    const also = completed(
+      stuckTasks(app).filter((s) => s.job.id !== jobId),
+      shared,
+    );
     const file = askable.find((q) => q.type === "file");
     if (
       await handBack({
@@ -168,8 +281,10 @@ export function Takeover({ jobId, live: startLive }) {
         ...(file ? { document: answers[file.key] } : {}),
         ...(answers.terms ? { terms: true } : {}),
       })
-    )
+    ) {
       close();
+      for (const item of also) await resumeWith(mutate, item, item.details);
+    }
   };
   return (
     <Modal
@@ -343,29 +458,38 @@ export function ApplicationSignal({ suppressed }) {
   const seen = useRef(new Set());
   const quiet = page === "notifications" || page === "apply";
   const stuck = stuckTasks(app);
+  const sending = new Set(
+    (user.tasks || []).filter((t) => ["queued", "running"].includes(t.status)).map((t) => t.batch),
+  );
+  // Jobs sent together ask together, once the rest of that list is done.
   const next = stuck.find(
-    ({ task }) => !seen.current.has(seenAs(task)) && !data.seenApplications?.includes(seenAs(task)),
+    ({ task }) =>
+      !seen.current.has(seenAs(task)) &&
+      !data.seenApplications?.includes(seenAs(task)) &&
+      !(task.batch && sending.has(task.batch)),
   );
   useQuiet(!quiet && !dialog && next ? seenAs(next.task) : "", () => {
-    seen.current.add(seenAs(next.task));
-    open({ kind: "takeover", job: next.job.id });
+    if (!next.task.batch || stuck.length === 1) {
+      seen.current.add(seenAs(next.task));
+      return open({ kind: "takeover", job: next.job.id });
+    }
+    for (const { task } of stuck) seen.current.add(seenAs(task));
+    open({ kind: "questions" });
   });
-  // The employer confirmed it, so the tracker can say so.
-  const confirmed = (user.tasks || [])
-    .filter(
-      (t) =>
-        t.status === "confirmed" && data.tracks.some((k) => k.job.id === t.job && k.stage === "Preparing"),
-    )
-    .map((t) => t.job);
+  // The employer confirmed it, so the tracker can say so. A list sent together
+  // gets one summary when its last form is done.
+  const settled = settleApplications(data, user.tasks);
+  const news = settled === data ? "" : settled.notices[0];
   useEffect(() => {
-    const id = confirmed.find((job) => !seen.current.has("done-" + job));
-    if (!id) return;
-    seen.current.add("done-" + id);
-    const job = data.tracks.find((t) => t.job.id === id).job;
-    app
-      .setStage(job, "Applied", true)
-      .then((ok) => ok && toast("Applied to " + job.company + ". The employer confirmed it."));
-  }, [confirmed.join()]);
+    if (settled === data) return;
+    const known = new Set(data.notices.map((n) => n.id));
+    save((d) => settleApplications(d, user.tasks)).then((ok) => {
+      if (ok && news && !known.has(news.id))
+        toast(
+          news.title + (news.id.startsWith("batch-") ? ". " + news.body : ". The employer confirmed it."),
+        );
+    });
+  }, [settled === data ? "" : JSON.stringify((user.tasks || []).map((t) => [t.task, t.status]))]);
   const stuckIds = new Set(stuck.map((s) => s.job.id));
   // Only an application that may have been sent is worth a pop-up. A job on a
   // site UpNext can't apply to was added as a reminder, and waits under the bell.
@@ -439,7 +563,9 @@ export function ApplyingStatus() {
         <button
           type="button"
           class="needs-you"
-          onClick={() => app.open({ kind: "takeover", job: stuck[0].job.id })}
+          onClick={() =>
+            app.open(stuck.length > 1 ? { kind: "questions" } : { kind: "takeover", job: stuck[0].job.id })
+          }
         >
           {stuck.length} {stuck.length === 1 ? "needs" : "need"} you
         </button>
@@ -481,9 +607,14 @@ export function RunningApplications() {
               <small>UpNext only asks again about what it still can’t finish.</small>
             </span>
           </div>
-          <Button kind="outline" onClick={again} disabled={saving}>
-            Try all again
-          </Button>
+          <div class="actions">
+            <Button kind="outline" onClick={again} disabled={saving}>
+              Try all again
+            </Button>
+            {stuck.some(({ task }) => task.questions?.length) && (
+              <Button onClick={() => open({ kind: "questions" })}>Answer all</Button>
+            )}
+          </div>
         </div>
       )}
       {stuck.map(({ task, job }) => (

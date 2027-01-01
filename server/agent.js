@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
+import { totalmem } from "node:os";
 import { details, Problem } from "./sources.js";
-import { openPortal } from "./portal-browser.js";
+import { browserPool, openPortal } from "./portal-browser.js";
 import { agrees, askQuestions, fieldPlan, guesses, identify, openFields, openQuestions } from "./form.js";
 import { matchesLocation } from "../src/app/domain.js";
 import { portalTarget } from "../src/app/portal.js";
@@ -15,8 +16,23 @@ const expired = () => new Problem("This live form has closed. Open the applicati
 const checkForm = (message = "The portal changed. Review the form before continuing.") =>
   new Problem(message, 409);
 
-export function createAgent(store, { readBoard, openBrowser = openPortal, verified } = {}) {
+// Forms filled at once, and finished pages kept open for their owner. More than
+// this and a paused page closes. Handing it back opens it again.
+export const keptOpen = 4;
+// A computer with memory to spare fills more at a time. The hosted site pays
+// for each browser, so it stays at three unless UPNEXT_AT_ONCE says otherwise.
+export function atOnce(hosted = false, env = process.env, memory = totalmem()) {
+  const asked = Number(env.UPNEXT_AT_ONCE);
+  if (Number.isInteger(asked) && asked > 0) return Math.min(asked, 8);
+  return !hosted && memory > 12 * 2 ** 30 ? 5 : 3;
+}
+
+export function createAgent(
+  store,
+  { readBoard, openBrowser = openPortal, verified, headStart = openBrowser === openPortal } = {},
+) {
   const runs = new Map();
+  const pool = browserPool();
   function drop(run) {
     if (runs.get(run.token) !== run) return;
     runs.delete(run.token);
@@ -83,7 +99,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       )
         throw checkForm("This posting has changed. Review the current employer listing before applying.");
       run.phase = "opening";
-      const browser = await openBrowser(target, { compact });
+      const browser = await openBrowser(target, { compact, pool });
       if (!active(run)) return await browser.close();
       run.browser = browser;
       await browser.navigate();
@@ -164,8 +180,10 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       (await run.browser.complaint?.().catch(() => "")) ||
       "The form wasn’t sent. Check it, then try again.";
   }
-  async function answer(run, body) {
-    const raw = await run.browser.read();
+  // A caller that has just read the page passes that reading. Writing checks
+  // the field again either way.
+  async function answer(run, body, raw) {
+    raw ||= await run.browser.read();
     assertActive(run);
     if (raw.blocked) throw checkForm();
     const field = raw.fields.find((f) => identify(f) === body.field);
@@ -316,8 +334,10 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     return handle(owner, session, "status", { token });
   }
   // Sites read a résumé for a few seconds after it arrives, then write over the
-  // form. Wait until the page stops changing before trusting anything on it.
-  async function settled(run, longest = 9000, quiet = 1600) {
+  // form. Wait until the page stops changing before trusting anything on it. A
+  // page with nothing left to load settles sooner. Answers are compared once
+  // more before anything is sent, so a late change is still caught.
+  async function settled(run, longest = 9000, quiet = 1600, calm = 700) {
     const started = Date.now();
     let last,
       since = started;
@@ -327,7 +347,8 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       const now = stamp(raw);
       if (now !== last) [last, since] = [now, Date.now()];
       else if (Date.now() - since >= quiet) return;
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      else if (Date.now() - since >= calm && run.browser.idle?.() >= 700) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
   const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
@@ -442,7 +463,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
             continue;
           }
           if (quiet) break;
-          await settled(run, 4000, 700);
+          await settled(run, 4000, 700, 300);
           quiet = true;
           continue;
         }
@@ -450,13 +471,17 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
         tries.set(field.id, (tries.get(field.id) || 0) + 1);
         await authorize();
         try {
-          await answer(run, {
-            field: field.id,
-            action: field.type === "file" ? "attach" : "fill",
-            value: field.suggested?.value,
-            document: policy.document,
-            confirm: true,
-          });
+          await answer(
+            run,
+            {
+              field: field.id,
+              action: field.type === "file" ? "attach" : "fill",
+              value: field.suggested?.value,
+              document: policy.document,
+              confirm: true,
+            },
+            raw,
+          );
         } catch (e) {
           // One stubborn answer shouldn't leave the rest of the form empty.
           // A required one is still reported below.
@@ -576,7 +601,7 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
       }
       // Forms waiting for someone don't hold up the ones still being filled.
       const working = [...runs.values()].filter((run) => !run.paused).length;
-      if (working >= 4 || runs.size >= 9)
+      if (working > atOnce() || runs.size > atOnce() + keptOpen + 1)
         throw new Problem("Close an unused application window first.", 429);
       const run = {
         token: randomUUID(),
@@ -636,9 +661,14 @@ export function createAgent(store, { readBoard, openBrowser = openPortal, verifi
     resume,
     reopen,
     stop,
+    // Nothing is opened here: only the browser gets ready.
+    warm() {
+      if (headStart) pool.warm();
+    },
     close() {
       clearInterval(cleaner);
       stop();
+      pool.close();
     },
   };
 }

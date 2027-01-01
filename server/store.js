@@ -220,8 +220,8 @@ export function openStore(
     ).all(id);
     return rows.map(({ attempted: attempt, questions, request, ...entry }) => {
       // Show what UpNext wrote, never the rest of the private request.
-      const written = request && JSON.parse(request).written;
-      const row = written?.length ? { ...entry, written } : entry;
+      const { written, batch } = request ? JSON.parse(request) : {};
+      const row = { ...entry, ...(written?.length ? { written } : {}), ...(batch ? { batch } : {}) };
       if (attempt && row.status !== "confirmed")
         return {
           ...row,

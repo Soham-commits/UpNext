@@ -53,6 +53,7 @@ Another always-on deployment would need a running Node process, a private persis
 | `HOST` and `PORT` | Source server listening address and port. Defaults are `localhost` and `4173`. The ZIP always uses localhost. |
 | `UPNEXT_DATA_DIR` | Private writable SQLite directory. Keep outside publicly served files. |
 | `UPNEXT_AI_KEY` | Optional Gemini, OpenAI or Vercel AI Gateway key shared by everyone who hasn’t connected their own. `UPNEXT_AI_MODEL` picks the model. |
+| `UPNEXT_AT_ONCE` | How many application forms run at the same time, 1 to 8. By default 3, or 5 on your own computer with more than 12 GB of memory. More is faster but uses more memory, and employers see more forms from one address. On the hosted site each form runs its own paid sandbox, and all of them share a 300-second function limit. |
 | `UPNEXT_HTTPS=1` | Require secure cookies behind a trusted HTTPS proxy that preserves the original Host header. |
 
 ## Source checks

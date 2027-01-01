@@ -1707,6 +1707,10 @@ export function taskNotice(data, task) {
   if (!task || ["running", "queued"].includes(task.status)) return null;
   const track = data.tracks.find((t) => t.job.id === task.job && t.stage === "Preparing");
   if (!track) return null;
+  // Jobs sent together share one summary. The ones that need a person are listed
+  // together above it, so only an unclear result keeps a line of its own.
+  if (task.batch && (task.status === "confirmed" || (task.status === "needs" && portalTarget(track.job))))
+    return null;
   const id = "application-" + task.task + "-" + task.status;
   const manual = ["needs", "attempted"].includes(task.status);
   const title =
@@ -1726,7 +1730,7 @@ export function taskNotice(data, task) {
     at: new Date(task.updated).toISOString(),
     job: task.job,
     manual,
-    read: !!data.seenApplications?.includes(id),
+    read: !!task.batch || !!data.seenApplications?.includes(id),
     to: "apply/" + task.job,
   };
 }

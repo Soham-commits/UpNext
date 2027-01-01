@@ -24,6 +24,8 @@ import {
   ErrorText,
 } from "./parts.jsx";
 import { Access } from "./access.jsx";
+import { CommonFields, missingCommon, withCommon } from "./setup-apply.jsx";
+import { commonFrom } from "./resume.js";
 import { profileError, githubData, fillGaps, cleanProfile } from "./client.js";
 import {
   initialPrefs,
@@ -123,7 +125,22 @@ export function Onboarding({ enter, destination, browse, setupPrefs, legacy }) {
     [access, setAccess] = useState(false);
   const beforeImport = useRef(initialProfile),
     title = useRef();
-  const open = (access) => enter(access, destination);
+  // What the résumé answered, and what is left to ask. Fixed on arrival, so a
+  // box never disappears while someone types in it.
+  const [found, setFound] = useState([]),
+    [missing, setMissing] = useState([]);
+  const open = (account) =>
+    enter(account, destination, access === "start" && signups ? { setup: true } : undefined);
+  function check(p) {
+    const known = commonFrom(p);
+    const fresh = Object.fromEntries(
+      Object.entries(known).filter(([id]) => !p.answers.some((a) => a.id === "common-" + id)),
+    );
+    const next = withCommon(p, fresh);
+    setProfile(next);
+    setFound(next.answers.map((a) => a.id.replace("common-", "")));
+    setMissing(missingCommon(next));
+  }
   function move(n) {
     if (reading || busy) return;
     if (n === 1 && step === 0) {
@@ -162,7 +179,7 @@ export function Onboarding({ enter, destination, browse, setupPrefs, legacy }) {
         working(false);
       }
     }
-    setProfile(p);
+    check(p);
     move(2);
   }
   const poster = roles[index];
@@ -264,6 +281,23 @@ export function Onboarding({ enter, destination, browse, setupPrefs, legacy }) {
                 </button>
                 {(upload || info) && <p class="hint">{info || upload.note}</p>}
                 <Personal profile={profile} set={setProfile} extended={false} />
+                {found.length > 0 && (
+                  <section class="stack compact setup-common">
+                    <h2>From your résumé</h2>
+                    <CommonFields ids={found} profile={profile} set={setProfile} />
+                  </section>
+                )}
+                {missing.length > 0 && (
+                  <details class="disclosure setup-common" open={!!upload}>
+                    <summary>
+                      Questions most forms ask ({missing.length}) <ChevronRight />
+                    </summary>
+                    <div class="stack compact">
+                      <p class="hint">Answer once and UpNext fills them in. Skip any you like.</p>
+                      <CommonFields ids={missing} profile={profile} set={setProfile} />
+                    </div>
+                  </details>
+                )}
                 <details class="disclosure" open={!!profileError(profile)}>
                   <summary>
                     Experience, education & links <ChevronRight />
@@ -334,7 +368,7 @@ export function Onboarding({ enter, destination, browse, setupPrefs, legacy }) {
                 disabled={busy || reading}
                 onClick={() => {
                   select(null);
-                  setProfile(initialProfile);
+                  check(initialProfile);
                   setInfo("");
                   move(2);
                 }}

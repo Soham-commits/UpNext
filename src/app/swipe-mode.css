@@ -106,7 +106,9 @@
   backdrop-filter: var(--glass-blur);
   color: var(--ink);
   border-radius: 42px;
-  box-shadow: var(--glass-edge), 0 14px 44px #0002;
+  box-shadow:
+    var(--glass-edge),
+    0 14px 44px #0002;
   animation: app-expand 0.42s var(--ease) both;
   transform-origin: center top;
 }
@@ -308,4 +310,114 @@
 .swipe-answers svg {
   width: 17px;
   flex-shrink: 0;
+}
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+}
+.job-browser .bulk-bar {
+  justify-content: center;
+}
+.bulk-bar:empty {
+  display: none;
+}
+.batch-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  font-size: 15px;
+  font-weight: 560;
+}
+.apply-rows {
+  display: grid;
+  border-block: 1px solid var(--line);
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.apply-rows .check-row {
+  padding: 10px 4px;
+}
+.apply-rows .check-row + .check-row {
+  border-top: 1px solid var(--line);
+}
+.apply-rows strong,
+.apply-rows small,
+.pending-manual strong,
+.pending-manual small,
+.setup-prompt strong,
+.setup-prompt small {
+  display: block;
+}
+.apply-rows strong,
+.setup-prompt strong {
+  font-weight: 600;
+}
+.apply-rows small,
+.pending-manual small,
+.setup-prompt small {
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 2px;
+}
+.pending-question {
+  display: grid;
+  gap: 6px;
+}
+.pending-manual {
+  display: grid;
+  gap: 14px;
+}
+.pending-manual .split {
+  gap: 14px;
+}
+.pending-manual .btn {
+  flex: none;
+}
+.setup-prompt {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
+}
+.setup-daily {
+  display: grid;
+  gap: 12px;
+}
+.setup-common h2 {
+  font-size: 17px;
+}
+@media (max-width: 600px) {
+  .setup-prompt {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .setup-prompt .btn {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+  }
+}
+/* Beside the cards on a laptop, so it never falls below the screen. */
+@media (min-width: 780px) {
+  .deck-layout > .bulk-bar,
+  .deck-layout > .deck-reading {
+    grid-area: 1 / 2;
+  }
+  .deck-layout > .bulk-bar {
+    align-self: end;
+    justify-self: center;
+  }
+  .deck-layout:has(> .bulk-bar:not(:empty)) .deck-reading {
+    padding-bottom: 50px;
+  }
+  .deck-layout:has(> .bulk-bar:not(:empty)) .key-hints {
+    margin-top: 16px;
+  }
+}
+@media (max-width: 779px) {
+  .deck-layout > .bulk-bar {
+    margin-top: 14px;
+  }
 }

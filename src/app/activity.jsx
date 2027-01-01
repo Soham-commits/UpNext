@@ -2,6 +2,8 @@ import { portalTarget } from "./portal.js";
 import { RunningApplications } from "./takeover.jsx";
 import { hosted } from "./environment.js";
 import { SwipeSettings } from "./swipe-mode.jsx";
+import { BatchProgress } from "./bulk.jsx";
+import { SetupPrompt } from "./setup-apply.jsx";
 import { useState, useEffect } from "preact/hooks";
 import { asFeed, browseJobs } from "./browse.js";
 import { RolePoster } from "./artwork.jsx";
@@ -223,6 +225,7 @@ export function Home() {
       </Head>
       <div class="columns">
         <div class="primary stack spacious">
+          <SetupPrompt />
           {!data.tourDismissed && <TutorialBanner />}
           <section>
             <SectionTitle title="Application overview" to="#tracker" action="Open tracker" />
@@ -526,6 +529,7 @@ export function Notifications() {
               </button>
             ))}
           </div>
+          <BatchProgress />
           <RunningApplications />
           {shown.length ? (
             <div class="panel list-panel">

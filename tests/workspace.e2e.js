@@ -104,7 +104,15 @@ for (const viewport of [
     await button("Continue to sign-in").click();
     await signInFields(page, "local" + viewport.width);
     await button("Create profile").click();
+    // Nothing is ticked for anyone, and skipping keeps every job for review.
+    const setup = page.getByRole("dialog");
+    await setup.getByRole("heading", { name: "Turn on Auto apply" }).waitFor();
+    assert.equal(await setup.getByRole("checkbox", { checked: true }).count(), 0);
+    assert.equal(await setup.getByRole("button", { name: "Turn on Auto apply" }).isDisabled(), true);
+    await setup.getByRole("button", { name: "Not now", exact: true }).click();
+    await setup.waitFor({ state: "detached" });
     await visible(".welcome");
+    assert.equal(await page.locator(".setup-prompt").count(), 0);
     await fits();
     await page.locator(".welcome .btn").click();
     for (let step = 1; step <= 6; step++) {

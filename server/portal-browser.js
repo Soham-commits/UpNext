@@ -115,6 +115,82 @@ async function launchBrowser(headless) {
   throw new Problem("Install Chrome or Edge to see the live form here, or use the employer link.", 503);
 }
 
+const noScreen = () =>
+  process.env.UPNEXT_HEADLESS === "1" ||
+  (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY);
+
+// Starting a browser is slow, so forms without a window share one. Each form
+// gets a private context with its own cookies, and closing one never touches
+// another. A desktop window can be handed to its owner, who may quit that whole
+// browser, so those stay separate and only get a head start.
+export function browserPool({ launch = launchBrowser, idle = 20_000 } = {}) {
+  let shared,
+    early = [],
+    users = 0,
+    timer,
+    closed = false;
+  const quit = (starting) => void starting?.then(({ browser }) => browser.close()).catch(() => {});
+  function begin() {
+    const starting = launch(true);
+    const forget = () => {
+      if (shared === starting) shared = undefined;
+    };
+    starting.then(({ browser }) => browser.on("disconnected", forget), forget);
+    return starting;
+  }
+  function rest() {
+    clearTimeout(timer);
+    const clear = () => {
+      if (!users) {
+        quit(shared);
+        shared = undefined;
+      }
+      early.forEach(quit);
+      early = [];
+    };
+    if (closed) return clear();
+    timer = setTimeout(clear, idle);
+    timer.unref?.();
+  }
+  return {
+    // Get going while the posting is still being read.
+    warm(headless = noScreen()) {
+      if (closed) return;
+      if (headless) shared ||= begin();
+      else if (early.length < 3) early.push(launch(false));
+      shared?.catch(() => {});
+      early.forEach((starting) => starting.catch(() => {}));
+      rest();
+    },
+    async open(headless) {
+      if (!headless) {
+        const ready = await early.shift()?.catch(() => null);
+        const own = ready?.browser.isConnected() ? ready : await launch(false);
+        return { ...own, end: () => own.browser.close() };
+      }
+      users++;
+      let ended = false;
+      const end = async (context) => {
+        if (ended) return;
+        ended = true;
+        await context?.close().catch(() => {});
+        users--;
+        rest();
+      };
+      try {
+        return { ...(await (shared ||= begin())), end };
+      } catch (e) {
+        await end();
+        throw e;
+      }
+    },
+    close() {
+      closed = true;
+      rest();
+    },
+  };
+}
+
 // Lever lists places as plain blocks, ending in a three-letter country.
 const menuItems = "[role=option]:visible, .dropdown-location:visible";
 const countries = {
@@ -130,16 +206,16 @@ const placeName = (text) =>
 const withoutCode = (text) => text.replace(/\s*\(?\+\d[\d\s-]*\)?\s*$/, "");
 export async function openPortal(targetUrl, options = {}) {
   const target = new URL(targetUrl);
-  const headless =
-    options.headless ??
-    (process.env.UPNEXT_HEADLESS === "1" ||
-      (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY));
-  const { browser, label } = await launchBrowser(headless);
+  const headless = options.headless ?? noScreen();
+  const { browser, label, end } = options.pool
+    ? await options.pool.open(headless)
+    : { ...(await launchBrowser(headless)), end: undefined };
+  let context;
   const close = async () => {
-    await browser.close().catch(() => {});
+    await (end ? end(context) : browser.close()).catch(() => {});
   };
   try {
-    const context = await browser.newContext({
+    context = await browser.newContext({
       viewport: options.compact ? { width: 460, height: 320 } : { width: 924, height: 684 },
       serviceWorkers: "block",
       acceptDownloads: false,
@@ -165,6 +241,16 @@ export async function openPortal(targetUrl, options = {}) {
       if (show) await page.bringToFront();
     }
     if (!headless) await showWindow(false);
+    // What the page is still loading or sending, to tell when it has settled.
+    const loading = new Map();
+    let lastRequest = 0;
+    const counts = (req) => ["xhr", "fetch"].includes(req.resourceType());
+    const ended = (req) => {
+      if (loading.delete(req)) lastRequest = Date.now();
+    };
+    page.on("request", (req) => counts(req) && loading.set(req, Date.now()));
+    page.on("requestfinished", ended);
+    page.on("requestfailed", ended);
     page.on("popup", (child) => child.close().catch(() => {}));
     page.on("download", (download) => download.cancel().catch(() => {}));
     // Injected by the isolated test harness only, never supplied via HTTP.
@@ -417,11 +503,20 @@ export async function openPortal(targetUrl, options = {}) {
       await handle.click();
       await handle.fill(answer.split(",")[0].trim());
       const yesNo = /^(?:yes|no)$/i.test(answer.trim());
-      for (let i = 0; i < 16 && !label; i++) {
-        await page.waitForTimeout(250);
-        const options = (await menu.allInnerTexts()).map((text) => ({ text, name: placeName(text) }));
+      const opened = Date.now();
+      let before,
+        retyped = false;
+      while (!label && Date.now() - opened < 4000) {
+        await page.waitForTimeout(70);
+        const texts = await menu.allInnerTexts();
+        // Choose only from a list that has stopped changing under the cursor.
+        const still = before === texts.join("\n");
+        before = texts.join("\n");
+        if (!still) continue;
+        const options = texts.map((text) => ({ text, name: placeName(text) }));
         // Some menus listen for key presses, or hide "I have never…" from "No".
-        if (i === 5 && !options.length) {
+        if (!retyped && Date.now() - opened > 1400 && !options.length) {
+          retyped = true;
           await handle.fill("");
           if (!yesNo) await handle.type(answer.split(",")[0].trim(), { delay: 30 });
         }
@@ -529,7 +624,7 @@ export async function openPortal(targetUrl, options = {}) {
       const started = Date.now();
       let statuses = [];
       for (;;) {
-        await page.waitForTimeout(250);
+        await page.waitForTimeout(100);
         try {
           if (await done()) return true;
           if (!sends.length && (await read()).blocked) break;
@@ -595,6 +690,8 @@ export async function openPortal(targetUrl, options = {}) {
       write,
       choices,
       review,
+      // How long the page has had nothing on its way in or out.
+      idle: () => (loading.size ? 0 : Date.now() - lastRequest),
       isClosed: () => !browser.isConnected() || page.isClosed(),
       desktop: headless ? "" : label,
       async scroll(direction) {

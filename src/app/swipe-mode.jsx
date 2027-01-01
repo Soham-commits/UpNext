@@ -42,8 +42,33 @@ export function SwipeMode() {
     </>
   );
 }
+// What someone agrees to, in the same words wherever they turn it on.
+export function Consent({ submits, doc, allowed, consent, writes, write, terms, accept }) {
+  const ai = useApp().user.connections?.ai;
+  return (
+    <>
+      <CheckField checked={allowed} onChange={consent}>
+        When I swipe right, tap Apply or confirm a list of jobs, UpNext may share my contact details,
+        approved answers{doc ? " and selected résumé" : ""} with{" "}
+        {submits ? "those employers" : "that employer"}
+        {submits ? " and submit complete forms without another review" : ""}.
+      </CheckField>
+      <CheckField checked={writes} onChange={write}>
+        Write open answers for me, like “Why do you want to join us?”
+        {ai ? " or “Describe a project you built”" : ""}, using my profile
+        {ai ? ", résumé and " + ai : ""}. Facts it can’t find are still asked.
+      </CheckField>
+      {submits && (
+        <CheckField checked={terms} onChange={accept}>
+          Accept the application and privacy terms an employer requires. UpNext never agrees to marketing,
+          WhatsApp messages or contracts for me.
+        </CheckField>
+      )}
+    </>
+  );
+}
 export function SwipeSettings({ close, start }) {
-  const { user, data, documents, save, saving, dialogError } = useApp();
+  const { data, documents, save, saving, dialogError } = useApp();
   const [choice, set] = useState(start || data.automation?.mode || "review"),
     [doc, select] = useState(
       () => (documents.find((d) => d.id === data.automation?.document) || documents[0])?.id || "",
@@ -120,23 +145,9 @@ export function SwipeSettings({ close, start }) {
               it asks you, then carries on once you give control back.
               {hosted ? " If you close the tab, the rest continue within about 30 minutes." : ""}
             </p>
-            <CheckField checked={allowed} onChange={consent}>
-              When I swipe right or tap Apply on a card, UpNext may share my contact details, approved
-              answers{doc ? " and selected résumé" : ""} with that employer
-              {choice === "submit" ? " and submit a complete form without another review" : ""}.
-            </CheckField>
-            <CheckField checked={writes} onChange={write}>
-              Write open answers for me, like “Why do you want to join us?”
-              {user.connections?.ai ? " or “Describe a project you built”" : ""}, using my profile
-              {user.connections?.ai ? ", résumé and " + user.connections.ai : ""}. Facts it can’t find are
-              still asked.
-            </CheckField>
-            {choice === "submit" && (
-              <CheckField checked={terms} onChange={accept}>
-                Accept the application and privacy terms an employer requires. UpNext never agrees to
-                marketing, WhatsApp messages or contracts for me.
-              </CheckField>
-            )}
+            <Consent
+              {...{ submits: choice === "submit", doc, allowed, consent, writes, write, terms, accept }}
+            />
           </>
         )}
         {dialogError && (

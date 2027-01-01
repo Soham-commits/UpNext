@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from "preact/hooks";
 import { Deck, DeckHeader, ViewSwitch, UndoPass } from "./deck.jsx";
+import { ApplyAll, BatchProgress } from "./bulk.jsx";
 import { Artwork } from "./artwork.jsx";
 import { appliesItself, asFeed, browseJobs, assignArt, timeSince } from "./browse.js";
 import {
@@ -532,6 +533,12 @@ export function Jobs() {
       )}
     </p>
   );
+  const bulk = !guest && (
+    <div class="bulk-bar">
+      {!loading && hasResults && <ApplyAll jobs={deck} />}
+      <BatchProgress />
+    </div>
+  );
   const widen = !guest && !loading && hasResults && !hasNext && deck.length <= 3 && (
     <Wider prefs={data.prefs} save={save} saving={saving} />
   );
@@ -593,10 +600,11 @@ export function Jobs() {
               paging={paging}
               loadMore={showMore}
               filters={filterDialog}
-
+              bulk={bulk}
               restart={lastPass ? restart : null}
             />
           )}
+          {placeholder && bulk}
           {reach}
           {widen}
           <ErrorText>{pageError}</ErrorText>
@@ -662,6 +670,7 @@ export function Jobs() {
                 )}
               </div>
               {reach}
+              {bulk}
               {problems}
               {placeholder ||
                 (visible.length || hasNext ? (

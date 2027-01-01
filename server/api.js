@@ -1,4 +1,4 @@
-import { advance, enqueue, reopening, resume } from "./queue.js";
+import { advance, enqueue, enqueueAll, reopening, resume } from "./queue.js";
 import { createAgent } from "./agent.js";
 import { createIdentity, authenticate, changePassword } from "./accounts.js";
 import { hash, openStore } from "./store.js";
@@ -260,7 +260,11 @@ export function createApi({
           return send(store.get(id));
         }
         // Swipe a card, give a form back, or start the next one in line.
-        const step = { "POST applications": enqueue, "POST applications/resume": resume }[route];
+        const step = {
+          "POST applications": enqueue,
+          "POST applications/batch": enqueueAll,
+          "POST applications/resume": resume,
+        }[route];
         if (step || route === "POST applications/next") {
           if (!canBrowse) throw new Problem("Open UpNext locally to use the live browser.", 403);
           limit(id + route, 90);
