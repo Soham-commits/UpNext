@@ -722,13 +722,13 @@ export const commonQuestions = [
     id: "notice",
     question: "Notice period",
     placeholder: "Immediate, 30 days…",
-    test: /^(?:what is your |your )?(?:current (?:company )?|official )?notice period(?: with your current (?:employer|company))?(?: (?:in|number of) days| days)?$|^how (?:many days|long) is your (?:current |official )?notice period$/,
+    test: /^(?:what is your |your )?(?:current (?:company )?|official )?notice period(?: with your current (?:employer|company))?(?: (?:in|number of) days| days| (?:or )?availability)?$|^how (?:many days|long) is your (?:current |official )?notice period$/,
   },
   {
     id: "start",
     question: "Earliest start date",
     placeholder: "Immediately, 1 August…",
-    test: /^(?:what is |please (?:indicate|mention|share) )?(?:your )?(?:earliest |expected |preferred |tentative )?(?:possible |available )?(?:start|joining) date(?: or notice period(?: required)?)?$|^(?:when|how soon) (?:can|could|would|are) you (?:be )?(?:able to |available to )?(?:start|join)(?: (?:us|work(?:ing)?))?(?: if (?:selected|hired|offered(?: the (?:job|role|position))?))?$/,
+    test: /^(?:what is |please (?:indicate|mention|share) )?(?:your )?(?:earliest |expected |preferred |tentative )?(?:possible |available )?(?:start|joining) date(?: or notice period(?: required)?)?$|^(?:when|how soon) (?:(?:can|could|would|are) you|you can) (?:be )?(?:able to |available to )?(?:start|join)(?: (?:us|work(?:ing)?))?(?: if (?:selected|shortlisted|hired|offered(?: the (?:job|role|position))?))?$/,
   },
   {
     id: "pin",
@@ -806,7 +806,7 @@ export const commonQuestions = [
     id: "relocate",
     question: "Would you relocate for a job?",
     options: yesNo,
-    test: /^(?!.*\b(?:assistance|package|support|not)\b).*\b(?:willing|open|able|ready|comfortable|ok|okay|prepared|would you)\b.*\brelocat\w*/,
+    test: /^(?!.*\b(?:assistance|package|support|not (?:willing|open|able|ready|comfortable))\b).*\b(?:willing|open|able|ready|comfortable|ok|okay|prepared|would you)\b.*\brelocat\w*/,
   },
   {
     id: "office",
@@ -860,7 +860,7 @@ function rupees(answer) {
   if (found[2]) return Math.round(n * (/^c/i.test(found[2]) ? 1e7 : 1e5));
   return n === 0 || n >= 10_000 ? n : NaN;
 }
-function days(answer) {
+export function days(answer) {
   const text = normalized(answer);
   if (/^(?:immediate(?:ly)?|now|none|nil|no notice(?: period)?|0)\b/.test(text)) return 0;
   const found = /^(\d{1,3})(?: (days?|weeks?|months?))?$/.exec(text);
@@ -883,7 +883,9 @@ function inUnits(q, text, answer, number) {
   return number || /\b(?:inr|rupees?|rs)\b/.test(text) ? say(yearly) : answer;
 }
 export function commonAnswer(label, profile, { number = false, required = true } = {}) {
-  const text = normalized(label.replace(/[’']s\b/g, " is"));
+  const whole = normalized(label.replace(/[’']s\b/g, " is"));
+  const text = whole.replace(/ without (?:the need for |needing |any |visa |employer |employment )*sponsorship\b/, "");
+  const both = text !== whole;
   const found = commonQuestions.filter((q) => q.test.test(text));
   if (found.length !== 1) return "";
   const [q] = found;
@@ -900,6 +902,8 @@ export function commonAnswer(label, profile, { number = false, required = true }
     if (employer.length < 3 || !(" " + text + " ").includes(" " + employer + " ")) return "";
     if (workedFor(profile, employer)) return "";
   }
+  // "Authorized without sponsorship" asks two things, so both must be settled.
+  if (both && (q.id !== "authorized" || saved("sponsorship") !== "No")) return "";
   if (q.needed && !required) return "";
   let answer = saved(q.id);
   // Someone free to start at once has no notice to serve, and the reverse.

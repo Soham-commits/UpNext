@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
-import { commonAnswer, normalized, trim } from "../src/app/domain.js";
+import { commonAnswer, days, normalized, trim } from "../src/app/domain.js";
 
 const contacts = new Map([
   ["name", "name"],
   ["full name", "name"],
   ["legal name", "name"],
+  ["legal full name", "name"],
+  ["what is your full name", "name"],
+  ["what s your preferred first name", "first"],
+  ["what is your preferred first name", "first"],
   ["full legal name", "name"],
   ["candidate name", "name"],
   ["first and last name", "name"],
@@ -76,16 +80,40 @@ export function sameChoice(options, answer) {
   if (near.some((o) => more.test(normalized(o)))) return;
   return near.length === 1 ? near[0] : undefined;
 }
+// "Immediate" belongs under "<15 Days", and 2 years under "1-3 Yrs".
+function bracket(options, answer) {
+  const size = { d: 1, w: 7, m: 30, y: 1 };
+  const own = /^\d+(?:\.\d+)?$/.test(answer) ? Number(answer) : days(answer);
+  if (!Number.isFinite(own)) return;
+  const fits = options.filter((option) => {
+    const text = trim(option).toLowerCase().replace(/[–—]/g, "-");
+    if (own === 0 && /^immediate/.test(text)) return true;
+    const found =
+      /^(<|less than |under |more than |over |>)?\s*(\d+)\s*(?:(?:-|to)\s*(\d+))?\s*(\+)?\s*(?:(d|w|m|y)[a-z]*\.?)?\s*(\+|or more)?$/.exec(
+        text,
+      );
+    if (!found) return false;
+    const [, sign = "", low, high, plus, unit, more] = found;
+    const [from, to] = [low, high ?? low].map((n) => n * (size[unit] || 1));
+    if (/^(?:<|less|under)/.test(sign)) return own < from;
+    if (/^(?:>|more|over)/.test(sign)) return own > from;
+    return own >= from && (plus || more ? true : own <= to);
+  });
+  return fits.length === 1 ? fits[0] : undefined;
+}
 function pick(field, answer) {
   const wanted = normalized(answer);
   if (field.type === "combobox") return { value: trim(answer), text: trim(answer) };
   if (field.type === "radio") {
-    const same = field.choices?.length ? sameChoice(field.choices, answer) : field.option;
+    const same = field.choices?.length
+      ? (sameChoice(field.choices, answer) ?? bracket(field.choices, answer))
+      : field.option;
     return same === field.option && (field.choices?.length || normalized(same) === wanted)
       ? { value: true, text: trim(field.option) }
       : undefined;
   }
-  const label = sameChoice(field.options?.map((o) => o.label) || [], answer);
+  const labels = field.options?.map((o) => o.label) || [];
+  const label = sameChoice(labels, answer) ?? bracket(labels, answer);
   const found = field.options?.filter((o) => o.label === label);
   return found?.length === 1 ? { value: found[0].value, text: found[0].label } : undefined;
 }
@@ -135,7 +163,7 @@ export function suggestion(field, profile) {
     if (found) return { source: "Accepted terms", ...found };
   }
   const common = commonAnswer(asked, profile, {
-    number: field.type === "number",
+    number: field.type === "number" || field.numeric,
     required: field.required,
   });
   if (picks.includes(field.type) || (common && ["text", "textarea", "number"].includes(field.type))) {
@@ -363,6 +391,9 @@ export function inspectForm() {
             .map((o) => ({ value: o.value, label: o.label.slice(0, 160) }))
         : undefined;
     fields.push({
+      ...(!["number", "tel"].includes(type) && /^(?:numeric|decimal|tel)$/.test(el.inputMode)
+        ? { numeric: true }
+        : {}),
       n,
       type: list ? "combobox" : type,
       label,

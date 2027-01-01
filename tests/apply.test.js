@@ -164,7 +164,7 @@ test("work permission is only answered for the person's own country, and consent
   assert.equal(ask("Are you legally authorized to work in the United States?"), undefined);
   assert.equal(ask("Are you legally authorized to work in the US?"), undefined);
   assert.equal(ask("Are you legally authorized to work in this country?", { local: false }), undefined);
-  assert.equal(ask("Are you authorized to work without sponsorship?"), undefined);
+  assert.equal(ask("Are you authorized to work without sponsorship?"), "Yes");
   assert.equal(ask("Will you now or in the future require visa sponsorship?"), "No");
   assert.equal(ask("Expected CTC"), "8 LPA");
   assert.equal(ask("Current and expected CTC"), undefined);
@@ -370,4 +370,30 @@ year.addEventListener("input", () => { const d = year.value.replace(/\\D/g, "");
   const { view, browser: portal } = await apply(t, { extra, profile });
   assert.match(view.message, /Graduation year/);
   assert.equal((await portal.read()).fields.find((f) => f.label === "Graduation year").current, "");
+});
+
+test("more ways employers ask the same things", () => {
+  const profile = {
+    ...person,
+    answers: Object.entries({ notice: "Immediate", years: "2", relocate: "Yes", authorized: "Yes", sponsorship: "No", expected: "8 LPA", country: "India" })
+      .map(([id, answer]) => ({ id: "common-" + id, answer })),
+    local: true,
+  };
+  const ask = (label, more = {}, who = profile) => suggestion({ type: "text", label, required: true, ...more }, who)?.value;
+  assert.equal(ask("Legal Full Name"), "Alex Rao");
+  assert.equal(ask("What's your preferred first name?"), "Alex");
+  assert.equal(ask("How soon you can join us if shortlisted?"), "Immediately");
+  assert.equal(ask("Are you ready to relocate to Noida, if not residing in Delhi NCR?"), "Yes");
+  assert.equal(ask("Are you not willing to relocate?"), undefined);
+  assert.equal(ask("Are you legally authorized to work in India without sponsorship?"), "Yes");
+  assert.equal(ask("Are you legally authorized to work in the US without sponsorship?"), undefined);
+  const needs = { ...profile, answers: profile.answers.map((a) => (a.id === "common-sponsorship" ? { ...a, answer: "Yes" } : a)) };
+  assert.equal(ask("Are you legally authorized to work in India without sponsorship?", {}, needs), undefined);
+  assert.equal(ask("Expected CTC", { numeric: true }), "800000");
+  const list = (label, options) =>
+    suggestion({ type: "select-one", label, required: true, options: options.map((o) => ({ value: o, label: o })) }, profile)?.value;
+  assert.equal(list("What is your notice period / Availability?", ["<15 Days", "30 Days", "60 days"]), "<15 Days");
+  assert.equal(list("Notice period", ["Immediate Joiner", "30-45 days", "90+ days"]), "Immediate Joiner");
+  assert.equal(list("Total years of experience", ["<1 Yrs", "1-3 Yrs", "3-6 Yrs", "6+ Yrs"]), "1-3 Yrs");
+  assert.equal(list("Total years of experience", ["0-2", "2-4", "4+"]), undefined);
 });
