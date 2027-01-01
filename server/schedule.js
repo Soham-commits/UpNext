@@ -1,6 +1,6 @@
 import { collectJobs, Problem, queryOf } from "./sources.js";
 import { enqueueFound } from "./queue.js";
-import { portalTarget } from "../src/app/portal.js";
+import { handsFree, portalTarget } from "../src/app/portal.js";
 import {
   makeTrack,
   sameJob,
@@ -106,8 +106,10 @@ export async function runSearch(r, search = collectJobs, passed = [], tracks = [
         return false;
       return true;
     });
-    // Fill the run with openings UpNext can apply to before any others.
-    if (r.action === "apply") available.sort((a, b) => !!portalTarget(b) - !!portalTarget(a));
+    // Fill the run with openings UpNext can apply to before any others, and
+    // with the ones least likely to need a person first.
+    const ease = (job) => !!portalTarget(job) + handsFree(job);
+    if (r.action === "apply") available.sort((a, b) => ease(b) - ease(a));
     return {
       jobs: available
         .slice(0, r.max || 10)

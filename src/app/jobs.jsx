@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "preact/hooks";
 import { Deck, DeckHeader, ViewSwitch, UndoPass } from "./deck.jsx";
 import { Artwork } from "./artwork.jsx";
-import { asFeed, browseJobs, assignArt, timeSince } from "./browse.js";
+import { appliesItself, asFeed, browseJobs, assignArt, timeSince } from "./browse.js";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -270,7 +270,8 @@ function FilterPanel({ filters, set, apply, clear, saveSearch }) {
   );
 }
 export function Jobs() {
-  const { guest, open, data, save, q, setQ, feed, setFeed, startSearch, saving, toast } = useApp();
+  const { guest, open, data, save, q, setQ, feed, setFeed, startSearch, saving, toast, onlyFillable, showOtherSites } =
+    useApp();
   const cards = data.jobView !== "list";
   const [filters, set] = useState(q),
     [criteria, used] = useState(q);
@@ -283,8 +284,10 @@ export function Jobs() {
   const [paging, pageBusy] = useState(false),
     [pageError, setPageError] = useState("");
   const controller = useRef(null);
-  const hasResults = JSON.stringify(q) === JSON.stringify(feed?.query);
-  const previousQuery = useRef(null);
+  const within = (params) => params.inApp || onlyFillable;
+  const hasResults = feed?.inApp === within(q) && JSON.stringify(q) === JSON.stringify(feed.query);
+  const previousQuery = useRef(null),
+    previousReach = useRef(null);
   async function run(params, refresh = false, manual = false) {
     controller.current?.abort();
     const c = new AbortController();
@@ -299,6 +302,7 @@ export function Jobs() {
     more(12);
     modal("");
     previousQuery.current = params;
+    previousReach.current = within(params);
     if (!guest && location.search && JSON.stringify(params) !== JSON.stringify(q))
       history.replaceState(null, "", location.pathname + location.hash);
     setQ(params);
@@ -306,7 +310,7 @@ export function Jobs() {
     try {
       const result = await api(
         "jobs",
-        { ...params, refresh, startingFilters: guest ? data.prefs : undefined },
+        { ...params, inApp: within(params), refresh, startingFilters: guest ? data.prefs : undefined },
         {
           signal: c.signal,
           onProgress: (p) => {
@@ -315,7 +319,7 @@ export function Jobs() {
         },
       );
       if (!c.signal.aborted) {
-        setFeed(asFeed(result, params));
+        setFeed(asFeed(result, params, within(params)));
         if (manual && hasResults && feed) {
           const seen = new Set(feed.jobs.map((j) => j.id));
           const fresh = result.jobs.filter((j) => !seen.has(j.id)).length;
@@ -350,7 +354,7 @@ export function Jobs() {
     try {
       const result = await api(
         "jobs",
-        { ...criteria, offset: feed.offset, startingFilters: guest ? data.prefs : undefined },
+        { ...criteria, inApp: within(criteria), offset: feed.offset, startingFilters: guest ? data.prefs : undefined },
         // Streaming keeps slow connections open while boards respond.
         { signal: c.signal, onProgress() {} },
       );
@@ -365,8 +369,8 @@ export function Jobs() {
     }
   }
   useEffect(() => {
-    if (!hasResults && q !== previousQuery.current) run(q);
-  }, [q]);
+    if (!hasResults && (q !== previousQuery.current || within(q) !== previousReach.current)) run(q);
+  }, [q, onlyFillable]);
   useEffect(() => {
     if (!import.meta.hot || !guest) return;
     const refresh = () => {
@@ -474,6 +478,16 @@ export function Jobs() {
       )}
     </details>
   );
+  const reach = !guest && appliesItself(data) && !q.inApp && !data.prefs.inApp && !loading && (
+    <p class="hint deck-reach">
+      {onlyFillable
+        ? "Showing jobs UpNext can apply to for you. "
+        : "Including jobs you have to apply to yourself. "}
+      <button type="button" class="text-link" onClick={() => showOtherSites(onlyFillable)}>
+        {onlyFillable ? "Show other sites too" : "Only jobs UpNext can apply to"}
+      </button>
+    </p>
+  );
   const placeholder =
     loading || (!hasResults && !error) ? (
       <BoardProgress progress={progress} />
@@ -536,6 +550,7 @@ export function Jobs() {
               restart={lastPass ? restart : null}
             />
           )}
+          {reach}
           <ErrorText>{pageError}</ErrorText>
         </div>
       ) : (
@@ -598,6 +613,7 @@ export function Jobs() {
                   )
                 )}
               </div>
+              {reach}
               {problems}
               {placeholder ||
                 (visible.length || hasNext ? (

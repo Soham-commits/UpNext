@@ -8,7 +8,7 @@ import { writeAnswers } from "./writer.js";
 
 const changed = () =>
   new Problem("Your profile or preferences changed. Review this job before applying.", 409);
-const handoff = "This employer uses its own portal. Open the posting to finish.";
+const handoff = "Not applied. UpNext can’t send applications on this site. Open the posting to apply.";
 const attempted = "Submission attempted. Check the employer’s confirmation before marking this applied.";
 // A close match is shown with its reason, and only the card someone swipes is
 // sent. A routine only applies to exact matches.
@@ -317,6 +317,14 @@ async function processOne({ store, agent, hosted, readBoard, askModel, owner }, 
           }
           if (token && db.paused(owner, jobId, Date.now() - 15 * 60_000) >= keptOpen) token = "";
           db.setTask(owner, { job: jobId, task, session, status, token, message, questions, request });
+          // The outcome only: no employer, person or answer.
+          if (hosted)
+            console.info(
+              "Application",
+              jobId.split("-")[0],
+              unsent ? "unsent" : status,
+              (questions?.length || 0) + " questions",
+            );
           return !!token;
         });
       } catch (error) {

@@ -191,6 +191,20 @@ for (const width of [1440, 390])
         );
         return title;
       };
+      if (width === 1440) {
+        // Everything paused can be tried again at once, without resending.
+        const stuck = page.getByText(/^2 paused applications$/);
+        await page.getByRole("button", { name: "Close", exact: true }).click();
+        await modal.getByText("Take over at Paytm").waitFor();
+        await page.getByRole("button", { name: "Close", exact: true }).click();
+        await page.goto(origin + "/app/#notifications");
+        await stuck.waitFor();
+        await shot("paused");
+        await button("Try all again").click();
+        await page.getByText("UpNext is trying 2 applications again.").waitFor();
+        await page.goto(origin + "/app/#jobs");
+        await modal.getByText("Take over at Paytm").waitFor();
+      }
       const one = await answerOne(true);
       await modal.getByText("Take over at Paytm").waitFor();
       const two = await answerOne(false);

@@ -1,4 +1,4 @@
-import { portalTarget } from "./portal.js";
+import { handsFree, portalTarget } from "./portal.js";
 import { SwipeMode } from "./swipe-mode.jsx";
 import { ApplyingStatus } from "./takeover.jsx";
 import { useState, useRef, useEffect, useLayoutEffect } from "preact/hooks";
@@ -26,7 +26,15 @@ import { Button, IconButton, Empty, useApp } from "./parts.jsx";
 import { api } from "./client.js";
 import { Artwork } from "./artwork.jsx";
 import { fit, monthName, searchLabel, plural, webLink } from "./domain.js";
-import { passJob, restoreJob, startApplication, timeSince, roleExcerpt, postingAgeNote } from "./browse.js";
+import {
+  appliesItself,
+  passJob,
+  restoreJob,
+  startApplication,
+  timeSince,
+  roleExcerpt,
+  postingAgeNote,
+} from "./browse.js";
 import { useSwipe, flyOut } from "./gestures.js";
 
 export function ViewSwitch({ cards }) {
@@ -319,7 +327,7 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
     mounted = useRef(true);
   const visible = flight || jobs.filter((j) => !decided.includes(j.id)).slice(0, 3);
   const job = visible[0];
-  const background = !guest && ["fill", "submit"].includes(data.automation?.mode);
+  const background = !guest && appliesItself(data);
   const preview = useDetails(job);
   const full = preview.job || job;
   const needsPortal = background && !portalTarget(full);
@@ -487,28 +495,32 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
             onClick={() => choose("apply")}
             aria-keyshortcuts="ArrowRight"
           >
-            Apply
+            {needsPortal ? "Apply myself" : "Apply"}
           </Button>
         </div>
         <p class="gesture-hint hint">
           <span class="for-touch">
             {needsPortal
-              ? "Swipe right to queue. Finish on the employer’s site."
+              ? "UpNext can’t apply here. Swipe right to be reminded."
               : background
                 ? data.automation.mode === "fill"
                   ? "Swipe right to fill. Review from the bell."
-                  : "Swipe right to auto apply. Tap for details."
+                  : handsFree(full)
+                    ? "Swipe right to auto apply. Tap for details."
+                    : "Swipe right to auto apply. You may get a human check."
                 : "Swipe left to pass, right to draft. Tap for details."}
           </span>
           <span class="for-desk">
             {guest
               ? "Sign in to prepare a draft, or open a card to apply directly."
               : needsPortal
-                ? "Apply queues a reminder to finish on the employer’s site."
+                ? "UpNext can’t apply on this site. This adds a reminder to do it yourself."
                 : background
                   ? data.automation.mode === "fill"
                     ? "Apply fills the form for review."
-                    : "Apply can submit this form automatically."
+                    : handsFree(full)
+                      ? "Apply can submit this form automatically."
+                      : "Apply fills and sends this form. The employer may ask you for a human check."
                   : "Apply opens a draft for review."}
           </span>
         </p>

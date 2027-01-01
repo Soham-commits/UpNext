@@ -18,6 +18,7 @@ import {
   trim,
   contactEmail,
 } from "../src/app/domain.js";
+import { handsFree } from "../src/app/portal.js";
 
 export class Problem extends Error {
   constructor(message, status = 400) {
@@ -896,8 +897,10 @@ export async function collectJobs(
   if (failed.length && failed.length + skipped.length === results.length)
     throw new Problem("No selected board could be reached. Check the board names and try again.", 502);
   const timestamp = (job) => new Date(job.posted || job.updated || 0).getTime() || 0;
+  const fillable = criteria.some((c) => c.inApp);
   const ordering = (a, b) =>
     priority(b, timingQuery) - priority(a, timingQuery) ||
+    (fillable ? handsFree(b) - handsFree(a) : 0) ||
     timestamp(b) - timestamp(a) ||
     a.id.localeCompare(b.id);
   const syndicated = (j) => ["Unstop", "Himalayas"].includes(j.source);

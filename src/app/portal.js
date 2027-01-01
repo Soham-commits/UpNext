@@ -1,3 +1,6 @@
+// Greenhouse forms can usually be sent from start to end. The others often ask
+// a person to prove they're human first.
+export const handsFree = (job) => portalTarget(job).startsWith("https://job-boards.greenhouse.io/");
 // Only an HTTPS form for this exact posting can receive reviewed answers.
 // An employer's own career site may use a different process, even if the
 // posting was discovered on one of these boards.

@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ArrowRight, Bell, CirclePause, Clock3, Expand, Hand, LoaderCircle, X } from "lucide-preact";
+import {
+  ArrowRight,
+  Bell,
+  CirclePause,
+  Clock3,
+  Expand,
+  Hand,
+  LoaderCircle,
+  RotateCcw,
+  X,
+} from "lucide-preact";
 import { Button, CheckField, ErrorText, Field, IconButton, Modal, useApp } from "./parts.jsx";
 import { LiveApplication } from "./agent.jsx";
 import { api } from "./client.js";
@@ -424,14 +434,42 @@ export function ApplyingStatus() {
 
 export function RunningApplications() {
   const app = useApp();
-  const { user, data, mutate, saving, open } = app;
+  const { user, data, mutate, saving, open, toast } = app;
   const rows = (user.tasks || [])
     .filter((t) => ["running", "queued"].includes(t.status))
     .sort((a, b) => (a.status === b.status ? a.updated - b.updated : a.status === "running" ? -1 : 1));
   const stuck = stuckTasks(app);
   if (!rows.length && !stuck.length) return null;
+  // One that may already have been sent is never in this list.
+  const again = async () => {
+    let count = 0;
+    for (const { task, job } of stuck)
+      count += await mutate(() =>
+        api("applications/resume", {
+          jobId: job.id,
+          task: task.task,
+          compact: innerWidth < 780,
+          confirm: true,
+        }),
+      );
+    if (count) toast("UpNext is trying " + plural(count, "application") + " again.");
+  };
   return (
     <section class="panel list-panel active-applications" aria-label="In progress">
+      {stuck.length > 1 && (
+        <div class="note-row">
+          <div class="option-row">
+            <RotateCcw />
+            <span>
+              <strong>{stuck.length} paused applications</strong>
+              <small>UpNext only asks again about what it still can’t finish.</small>
+            </span>
+          </div>
+          <Button kind="outline" onClick={again} disabled={saving}>
+            Try all again
+          </Button>
+        </div>
+      )}
       {stuck.map(({ task, job }) => (
         <div class="note-row" key={task.task}>
           <div class="option-row">
@@ -474,7 +512,10 @@ export function RunningApplications() {
         );
       })}
       {hosted && rows.some((r) => r.status === "queued") && (
-        <p class="hint active-note">UpNext works through these one after another. If you close it, the rest continue within about 30 minutes.</p>
+        <p class="hint active-note">
+          UpNext works through these one after another. If you close it, the rest continue within about 30
+          minutes.
+        </p>
       )}
     </section>
   );

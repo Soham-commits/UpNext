@@ -18,6 +18,7 @@ import { Navigation, Command, Tour } from "./navigation.jsx";
 import { Home, Notifications, Tracker, Routines } from "./activity.jsx";
 import { Jobs, AddJob } from "./jobs.jsx";
 import { JobDetail } from "./opportunity.jsx";
+import { appliesItself } from "./browse.js";
 import { Profile } from "./profile.jsx";
 import { AutoEmail, Outreach, Composer, ConnectDialog } from "./outreach.jsx";
 import "./workspace.css";
@@ -198,6 +199,7 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
       );
     }),
     [feed, setFeed] = useState(null);
+  const [otherSites, showOtherSites] = useState(false);
   const [recent, remember] = useState(null);
   const formRequest = useRef(initial.pending && page === "apply" ? arg : "");
   const main = useRef(),
@@ -414,6 +416,8 @@ export function WorkspaceApp({ initial, exit, enter, legacy }) {
     setQ,
     feed,
     setFeed,
+    onlyFillable: !guest && appliesItself(data) && !otherSites,
+    showOtherSites,
     startSearch,
     startTour,
     back: back.current,

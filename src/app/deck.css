@@ -412,6 +412,13 @@
 .gesture-hint .for-touch {
   display: none;
 }
+.deck-reach {
+  text-align: center;
+  margin: 14px auto 0;
+}
+.deck-reach .text-link {
+  display: inline;
+}
 .desk-details {
   display: flex;
   flex-direction: column;

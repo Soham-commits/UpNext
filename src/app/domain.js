@@ -1626,7 +1626,9 @@ export function taskNotice(data, task) {
         ? "Stopped at "
         : task.status === "attempted"
           ? "Check submission at "
-          : "Your turn at ";
+          : portalTarget(track.job)
+            ? "Your turn at "
+            : "Not applied at ";
   return {
     id,
     title: title + track.job.company,

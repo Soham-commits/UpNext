@@ -667,8 +667,10 @@ test("a narrow search shows labelled close matches and auto-applies only to the 
   t.after(() => page.context().close());
   page.setDefaultTimeout(15000);
   const [exact, near] = [samples[1], samples[0]];
-  await page.route("**/api/jobs", (route) =>
-    route.fulfill({
+  const reach = [];
+  await page.route("**/api/jobs", (route) => {
+    reach.push(route.request().postDataJSON().inApp === true);
+    return route.fulfill({
       json: {
         jobs: [seal(exact)],
         nearby: [{ job: seal(near), why: ["Related role"] }],
@@ -676,8 +678,8 @@ test("a narrow search shows labelled close matches and auto-applies only to the 
         failed: [],
         checkedAt: new Date().toISOString(),
       },
-    }),
-  );
+    });
+  });
   const applied = [];
   await page.route("**/api/applications", (route) => {
     if (route.request().method() !== "POST") return route.fallback();
@@ -709,6 +711,19 @@ test("a narrow search shows labelled close matches and auto-applies only to the 
     await page.screenshot({ path: process.env.UPNEXT_QA_DIR + "/auto-apply.png" });
   await page.getByRole("dialog").getByRole("button", { name: "Enable auto apply", exact: true }).click();
   await page.getByRole("button", { name: /Auto apply on/ }).waitFor();
+  // Auto apply only offers what UpNext can send. Other sites are one tap away.
+  const until = async (value) => {
+    for (let i = 0; reach.at(-1) !== value && i < 50; i++) await page.waitForTimeout(100);
+    assert.equal(reach.at(-1), value);
+    await front.waitFor();
+  };
+  await until(true);
+  if (process.env.UPNEXT_QA_DIR)
+    await page.screenshot({ path: process.env.UPNEXT_QA_DIR + "/reach.png" });
+  await page.getByRole("button", { name: "Show other sites too" }).click();
+  await until(false);
+  await page.getByRole("button", { name: "Only jobs UpNext can apply to" }).click();
+  await until(true);
   await page.locator(".pass-role").click();
   await front.getByText("Related role", { exact: true }).waitFor();
   await page.locator(".apply-role").click();

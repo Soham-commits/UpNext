@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { matchingRole, nearMatch } from "../src/app/domain.js";
+import { matchingRole, nearMatch, taskNotice } from "../src/app/domain.js";
 import { asFeed } from "../src/app/browse.js";
 import { collectJobs, findJobs } from "../server/sources.js";
 import { api } from "../src/app/client.js";
@@ -233,4 +233,31 @@ test("an interrupted board check runs once more", async (t) => {
     );
   assert.equal((await api("jobs", {}, { onProgress() {} })).total, 4);
   assert.equal(calls, 2);
+});
+
+test("automatic applying puts forms it can send alone first and is honest about the rest", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const read = async (url) =>
+    url.includes("lever")
+      ? [
+          {
+            id,
+            text: "Designer",
+            categories: { location: "Pune, India" },
+            hostedUrl: "https://jobs.lever.co/paytm/" + id,
+            descriptionPlain: "Work.",
+            createdAt: Date.now(),
+          },
+        ]
+      : board([["Writer", "Pune, India", "", { first_published: "2026-01-01T00:00:00Z" }]])();
+  const order = async (inApp) =>
+    (await collectJobs({ sources: ["lever:paytm", "rubrik"], inApp }, read)).jobs.map((j) => j.title);
+  assert.deepEqual(await order(false), ["Designer", "Writer"]);
+  assert.deepEqual(await order(true), ["Writer", "Designer"]);
+  const job = { id: "himalayas-india-1", title: "Intern", company: "Acme", url: "https://himalayas.app/x" };
+  const row = taskNotice(
+    { tracks: [{ job, stage: "Preparing" }] },
+    { job: job.id, task: "t", status: "needs", message: "m", updated: 1 },
+  );
+  assert.equal(row.title, "Not applied at Acme");
 });

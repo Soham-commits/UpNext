@@ -172,10 +172,11 @@ function UpNext() {
   );
 }
 export function Home() {
-  const { data, startSearch, feed, setFeed } = useApp();
+  const { data, startSearch, feed, setFeed, onlyFillable } = useApp();
   const q = data.prefs;
   const key = JSON.stringify(q);
-  const scoped = feed && JSON.stringify(feed.query) === key;
+  const inApp = q.inApp || onlyFillable;
+  const scoped = feed && feed.inApp === inApp && JSON.stringify(feed.query) === key;
   const [looking, waiting] = useState(!scoped);
   const [progress, report] = useState(null);
   const [unavailable, failed] = useState(false);
@@ -185,14 +186,14 @@ export function Home() {
     waiting(true);
     failed(false);
     report(null);
-    api("jobs", q, {
+    api("jobs", { ...q, inApp }, {
       signal: c.signal,
       onProgress: (p) => {
         if (!c.signal.aborted) report(p);
       },
     })
       .then((result) => {
-        if (!c.signal.aborted) setFeed(asFeed(result, q));
+        if (!c.signal.aborted) setFeed(asFeed(result, q, inApp));
       })
       .catch(() => {
         if (!c.signal.aborted) failed(true);
@@ -201,7 +202,7 @@ export function Home() {
         if (!c.signal.aborted) waiting(false);
       });
     return () => c.abort();
-  }, [key]);
+  }, [key, inApp]);
   const first = trim(data.profile.name).split(/\s+/)[0];
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
