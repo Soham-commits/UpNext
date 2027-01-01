@@ -117,14 +117,17 @@ test(
       username: "hosted",
       password: "Private offline test profile",
       data: {
-        prefs: { role: "", sources: ["lever:paytm"] },
+        prefs: { role: "Astronaut", sources: ["lever:paytm"] },
         profile: { name: "A Rao", email: "a@example.test", answers: [] },
       },
     });
     headers = { ...headers, "x-upnext-id": user.id, "x-upnext-session": user.session };
     const automation = { mode: "submit", document: "", terms: true };
     user = await call("state", { data: { ...user.data, automation }, version: user.version }, "PUT");
-    const { jobs } = await call("jobs", {});
+    // Nothing fits this profile's role, so the cards came from a wider search.
+    assert.equal((await call("jobs", {})).jobs.length, 0);
+    const wider = { role: "", sources: ["lever:paytm"] };
+    const { jobs } = await call("jobs", { ...wider, beyond: true });
     assert.equal(jobs.length, 7);
     let polling = true;
     const poll = (async () => {
@@ -136,6 +139,7 @@ test(
     for (const job of jobs)
       user = await call("applications", {
         job,
+        query: wider,
         version: user.version,
         mode: "submit",
         document: "",

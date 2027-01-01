@@ -602,8 +602,97 @@ export const boards = {
   opswat: "OPSWAT",
   reltio: "Reltio",
   sambanovasystems: "SambaNova",
+  entrupy: "Entrupy",
+  "ashby:hirehangar": "Hire Hangar",
+  greenlandinvestmentmanagement: "Greenland Investment Management",
+  agency: "Meridial",
+  vmlenterprisesolutions: "VML Enterprise Solutions",
+  wundermanthompson: "VML",
+  flix: "Flix",
+  insurityindia: "Insurity India",
+  stage: "KKR",
+  winhomeinspection: "WIN Home Inspection",
+  "lever:highstreetit": "Highstreet IT",
+  cclfg: "Connor, Clark & Lunn",
+  "lever:velaura": "Velaura",
+  livecareer: "BOLD",
+  zocdoc: "Zocdoc",
+  solarwinds: "SolarWinds",
+  zinnov: "Zinnov",
+  rzr: "RZR Global",
+  zafinlabsamericasinc: "Zafin",
+  veramed: "Veramed",
+  wizinc: "Wiz",
+  "workable:fuku": "Fuku",
+  saucelabs: "Sauce Labs",
+  zoominfo: "ZoomInfo",
+  zoomrx: "ZoomRx",
+  invoicecloud: "InvoiceCloud",
+  logicmonitor: "LogicMonitor",
+  saigroup: "SAIGroup",
+  workatbackbase: "Backbase",
+  zinier: "Zinier",
+  putnamassociatesllc: "Putnam Associates",
+  sonymusicentertainment: "Sony Music",
+  wekatest: "WEKA",
+  zinnia: "Zinnia",
+  abacus: "ABACUS",
+  apexit: "ApexIT",
+  emergenceai: "Emergence AI",
+  firy: "FIRY",
+  gokenamericallc: "Goken",
+  microsoftcorporation: "Microsoft AI",
+  pfm: "Precision for Medicine",
+  phdata: "phData",
+  platformscience: "Platform Science",
+  plume: "Plume",
+  sohohouseco: "Soho House",
+  starrez: "StarRez",
+  taboola: "Taboola",
+  "lever:100ms": "100ms",
+  britishasiantrust: "British Asian Trust",
+  cscale: "CScale",
+  fanaticscommerce: "Fanatics Commerce",
+  roku: "Roku",
+  schrdinger: "Schrödinger",
+  showpad: "Showpad",
+  teachforall: "Teach For All",
+  theknotworldwide: "The Knot Worldwide",
+  "workable:raydar": "Raydar",
+  lincolninternational: "Lincoln International",
+  mfsgtechnologiesindia: "MFSG Technologies",
+  monsterenergyapac: "Monster Energy APAC",
+  optiverus: "Optiver",
+  plative: "Plative",
+  recordedfuture: "Recorded Future",
+  rhombuspower: "Rhombus Power",
+  "rhythmx-ai": "RhythmX AI",
+  southstarcareers: "South Star Software",
+  stockx: "StockX",
+  suki: "Suki",
+  sureify: "Sureify",
+  taketwo: "Take-Two Interactive",
+  techgrovebybanyansoftware: "TechGrove by Banyan Software",
+  vectranetworks: "Vectra",
+  vonage: "Vonage",
+  xendit: "Xendit",
+  zyngacareers: "Zynga",
+  "ashby:terac": "Terac",
+  hearcomin: "hear.com India",
+  kulficollective: "Kulfi Collective",
+  prathaminternational: "Pratham International",
+  preciselyinternationaljobs: "Precisely",
+  quantium: "Quantium",
+  rtbhouse: "RTB House",
+  securly13: "Securly",
+  simpplr: "Simpplr",
+  starburst: "Starburst",
+  talkdesk2: "Talkdesk",
+  triplelift: "TripleLift",
+  yipitdata: "YipitData",
+  yugabyte: "YugabyteDB",
 };
-export const maxBoards = 800;
+export const maxBoards = 1000;
 export const providers = {
   unstop: "Unstop",
   himalayas: "Himalayas",
@@ -672,7 +761,7 @@ export const initialPrefs = {
   start: "",
   confirmedStart: false,
   inApp: false,
-  boardVersion: 6,
+  boardVersion: 7,
   graduation: "",
   postedWithin: "",
   company: "",
@@ -1325,6 +1414,24 @@ export function relatedRole(job, role, type) {
     if (!best || score > best.score) best = { score, why: open ? "Similar level" : "Related role" };
   }
   return best;
+}
+// How many of someone's fields a title belongs to. It puts the closest work
+// first in a search that no longer names a role.
+export function affinity(job, role) {
+  const title = titleTerms(job.title);
+  const known = familiesOf(titleTerms(parts(role).join(" ")));
+  return known.filter((f) => f.field.test(title) && !f.not?.test(title)).length;
+}
+// The same search, one step wider each time: first anywhere in the country and
+// any workplace, then any role of the same type. Job type, companies, keywords
+// and pay are never dropped.
+export function widerSearches(q) {
+  const inIndia = q.location && matchesLocation(q.location, "India");
+  const open = { ...q, start: "", confirmedStart: false, mode: "", location: inIndia ? "India" : q.location };
+  const steps = [open];
+  if (q.role && q.type === "Internship") steps.push({ ...open, role: "" });
+  let last = JSON.stringify(q);
+  return steps.filter((step) => last !== (last = JSON.stringify(step)));
 }
 // Explain why a posting is close to a search it doesn't fully match. A detail
 // the employer states is never overridden, only one they left out.

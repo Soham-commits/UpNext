@@ -11,6 +11,7 @@ import {
   payPeriods,
   filterJob,
   nearMatch,
+  affinity,
   uniqueJobs,
   validWindow,
   validMonth,
@@ -832,7 +833,10 @@ export async function collectJobs(
 ) {
   if (!query || typeof query !== "object" || Array.isArray(query))
     throw new Problem("Check your search filters.");
-  const base = prefs && queryOf(prefs);
+  // Going wider on purpose, once the preferences have run out, keeps only the
+  // person's choice of boards.
+  const beyond = query.beyond === true;
+  const base = prefs && queryOf(beyond ? { sources: prefs.sources } : prefs);
   const q = queryOf({ ...query, sources: query?.sources ?? base?.sources });
   const criteria = [base, q].filter(Boolean);
   const sources = q.sources.filter((s) => !base || base.sources.includes(s));
@@ -898,7 +902,14 @@ export async function collectJobs(
     throw new Problem("No selected board could be reached. Check the board names and try again.", 502);
   const timestamp = (job) => new Date(job.posted || job.updated || 0).getTime() || 0;
   const fillable = criteria.some((c) => c.inApp);
+  const field = beyond && !q.role && prefs?.role;
+  const closeness = new Map();
+  const near = (job) => {
+    if (!closeness.has(job.id)) closeness.set(job.id, affinity(job, field));
+    return closeness.get(job.id);
+  };
   const ordering = (a, b) =>
+    (field ? near(b) - near(a) : 0) ||
     priority(b, timingQuery) - priority(a, timingQuery) ||
     (fillable ? handsFree(b) - handsFree(a) : 0) ||
     timestamp(b) - timestamp(a) ||

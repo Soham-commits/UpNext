@@ -780,7 +780,17 @@ test("auto apply never ends on an empty screen, and a narrow search widens in on
   await page.goto(origin + "/app/#jobs");
   await page.reload();
   await page.locator('.swipe-card[data-depth="0"]').waitFor();
-  assert.ok(asked.some((q) => q.inApp));
+  // Every step that UpNext can still apply to comes before the other sites.
+  const searched = asked.slice(asked.findIndex((q) => q.inApp));
+  assert.deepEqual(
+    searched.map((q) => [q.role, q.type, q.location, q.mode, !!q.inApp, !!q.beyond]),
+    [
+      ["Artificial Intelligence Intern", "Internship", "Pune", "Remote", true, false],
+      ["Artificial Intelligence Intern", "Internship", "India", "", true, true],
+      ["", "Internship", "India", "", true, true],
+      ["Artificial Intelligence Intern", "Internship", "Pune", "Remote", false, false],
+    ],
+  );
   await page.getByText(/No more jobs here that UpNext can apply to/).waitFor();
   if (process.env.UPNEXT_QA_DIR)
     await page.screenshot({ path: process.env.UPNEXT_QA_DIR + "/wider.png", fullPage: true });

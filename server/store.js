@@ -44,10 +44,11 @@ function migrateWorkspaces(db) {
     const early = !Object.hasOwn(data.prefs, "start");
     const upgrade = early || (data.prefs.boardVersion ?? 0) < initialPrefs.boardVersion;
     if (upgrade) {
-      const oldDefaults = initialPrefs.sources.slice(
-        0,
-        early ? 9 : ({ 2: 60, 3: 75, 4: 142, 5: 161 }[data.prefs.boardVersion] ?? 30),
-      );
+      const had = data.prefs.sources.length;
+      const counts = early
+        ? [9]
+        : ({ 2: [60], 3: [75], 4: [142], 5: [161], 6: [558, 588] }[data.prefs.boardVersion] ?? [30]);
+      const oldDefaults = initialPrefs.sources.slice(0, counts.includes(had) ? had : counts[0]);
       data.prefs = { ...initialPrefs, ...data.prefs, boardVersion: initialPrefs.boardVersion };
       if (data.prefs.sources.join(",") === oldDefaults.join(","))
         data.prefs.sources = [...initialPrefs.sources];

@@ -318,8 +318,8 @@ function useDetails(job) {
   return preview.id === job?.id ? preview : { loading: !!job?.board };
 }
 
-export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
-  const { openJob, save, track, toast, guest, data, q, mutate } = useApp();
+export function Deck({ jobs, art, more, paging, loadMore, filters, restart, query }) {
+  const { openJob, save, track, toast, guest, data, mutate } = useApp();
   const [flight, hold] = useState(null);
   // A decided card leaves at once. It returns only if the save didn't stick.
   const [decided, decide] = useState([]);
@@ -357,7 +357,7 @@ export function Deck({ jobs, art, more, paging, loadMore, filters, restart }) {
         ? background
           ? mutate((user) =>
               api("applications", {
-                query: q,
+                query,
                 job: full,
                 version: user.version,
                 compact: innerWidth < 780,

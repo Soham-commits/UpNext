@@ -50,6 +50,7 @@ import {
   searchLabel,
   plural,
   uniqueJobs,
+  widerSearches,
 } from "./domain.js";
 
 export function Cover({ job, small = false }) {
@@ -301,7 +302,7 @@ function Wider({ prefs, save, saving }) {
   );
 }
 export function Jobs() {
-  const { guest, open, data, save, q, setQ, feed, setFeed, startSearch, saving, toast, onlyFillable, ranOut, showOtherSites } =
+  const { guest, open, data, save, q, setQ, feed, setFeed, startSearch, saving, toast, onlyFillable, ranOut, showOtherSites, step, goWider } =
     useApp();
   const cards = data.jobView !== "list";
   const [filters, set] = useState(q),
@@ -316,9 +317,15 @@ export function Jobs() {
     [pageError, setPageError] = useState("");
   const controller = useRef(null);
   const within = (params) => params.inApp || onlyFillable;
-  const hasResults = feed?.inApp === within(q) && JSON.stringify(q) === JSON.stringify(feed.query);
+  // The steps past the chosen search, each still only jobs UpNext can send.
+  const wider = useMemo(() => (onlyFillable && !q.inApp ? widerSearches(q) : []), [q, onlyFillable]);
+  const level = onlyFillable ? Math.min(step, wider.length) : 0;
+  const asked = (params) =>
+    level ? { ...wider[level - 1], inApp: true, beyond: true } : { ...params, inApp: within(params) };
+  const hasResults = feed?.inApp === within(q) && (feed.step || 0) === level && JSON.stringify(q) === JSON.stringify(feed.query);
   const previousQuery = useRef(null),
-    previousReach = useRef(null);
+    previousReach = useRef(null),
+    previousStep = useRef(0);
   async function run(params, refresh = false, manual = false) {
     controller.current?.abort();
     const c = new AbortController();
@@ -334,6 +341,7 @@ export function Jobs() {
     modal("");
     previousQuery.current = params;
     previousReach.current = within(params);
+    previousStep.current = level;
     if (!guest && location.search && JSON.stringify(params) !== JSON.stringify(q))
       history.replaceState(null, "", location.pathname + location.hash);
     // Setting it again could undo a newer search that is about to arrive.
@@ -342,7 +350,7 @@ export function Jobs() {
     try {
       const result = await api(
         "jobs",
-        { ...params, inApp: within(params), refresh, startingFilters: guest ? data.prefs : undefined },
+        { ...asked(params), refresh, startingFilters: guest ? data.prefs : undefined },
         {
           signal: c.signal,
           onProgress: (p) => {
@@ -351,7 +359,7 @@ export function Jobs() {
         },
       );
       if (!c.signal.aborted) {
-        setFeed(asFeed(result, params, within(params)));
+        setFeed(asFeed(result, params, within(params), level));
         if (manual && hasResults && feed) {
           const seen = new Set(feed.jobs.map((j) => j.id));
           const fresh = result.jobs.filter((j) => !seen.has(j.id)).length;
@@ -386,7 +394,7 @@ export function Jobs() {
     try {
       const result = await api(
         "jobs",
-        { ...criteria, inApp: within(criteria), offset: feed.offset, startingFilters: guest ? data.prefs : undefined },
+        { ...asked(criteria), offset: feed.offset, startingFilters: guest ? data.prefs : undefined },
         // Streaming keeps slow connections open while boards respond.
         { signal: c.signal, onProgress() {} },
       );
@@ -401,8 +409,8 @@ export function Jobs() {
     }
   }
   useEffect(() => {
-    if (!hasResults && (q !== previousQuery.current || within(q) !== previousReach.current)) run(q);
-  }, [q, onlyFillable]);
+    if (!hasResults && (q !== previousQuery.current || within(q) !== previousReach.current || level !== previousStep.current)) run(q);
+  }, [q, onlyFillable, level]);
   useEffect(() => {
     if (!import.meta.hot || !guest) return;
     const refresh = () => {
@@ -459,11 +467,15 @@ export function Jobs() {
     )
       showMore();
   }, [cards, deck.length, visible.length, hasNext, paging, loading, feed?.offset]);
-  // Never end on an empty screen while the same search has more elsewhere.
+  // Never end on an empty screen. Go wider for jobs UpNext can apply to first,
+  // then show what the same search has on other sites.
   useEffect(() => {
     if (onlyFillable && !q.inApp && hasResults && !hasNext && !loading && !paging && !error)
-      if (!(cards ? deck : visible).length) showOtherSites(true, true);
-  }, [cards, deck.length, visible.length, hasNext, hasResults, onlyFillable, loading, paging]);
+      if (!(cards ? deck : visible).length) {
+        if (level < wider.length) goWider(level + 1);
+        else showOtherSites(true, true);
+      }
+  }, [cards, deck.length, visible.length, hasNext, hasResults, onlyFillable, loading, paging, level]);
   const extra = [
     "mode",
     "type",
@@ -518,7 +530,11 @@ export function Jobs() {
   const reach = !guest && appliesItself(data) && !q.inApp && !data.prefs.inApp && !loading && (
     <p class="hint deck-reach">
       {onlyFillable
-        ? "Showing jobs UpNext can apply to for you. "
+        ? level
+          ? "Your exact search ran out, so these are more jobs UpNext can apply to: " +
+            searchLabel({ ...wider[level - 1], inApp: false }) +
+            ". "
+          : "Showing jobs UpNext can apply to for you. "
         : ranOut
           ? "No more jobs here that UpNext can apply to. You apply to these yourself."
           : "Including jobs you have to apply to yourself. "}
@@ -529,7 +545,7 @@ export function Jobs() {
       )}
     </p>
   );
-  const widen = !guest && !loading && hasResults && !hasNext && deck.length <= 3 && (
+  const widen = !guest && !onlyFillable && !loading && hasResults && !hasNext && deck.length <= 3 && (
     <Wider prefs={data.prefs} save={save} saving={saving} />
   );
   const placeholder =
@@ -589,6 +605,7 @@ export function Jobs() {
               more={hasNext}
               paging={paging}
               loadMore={showMore}
+              query={level ? wider[level - 1] : q}
               filters={filterDialog}
 
               restart={lastPass ? restart : null}
