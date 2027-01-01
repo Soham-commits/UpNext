@@ -87,6 +87,7 @@ for (const dep of Object.keys(pkg.dependencies)) {
       (license ? readFileSync(directory + "/" + license, "utf8") : info.license),
   );
 }
+include("LICENSE");
 include("docs/hosting.md");
 include("docs/job-sources.md");
 include("docs/images/live-application.jpg");

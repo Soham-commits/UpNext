@@ -32,3 +32,7 @@ npm run local
 ```
 
 Run `git pull` and `npm ci` to update. Your profile stays in the `.upnext` folder inside the clone, so keep that folder. [Storage, recovery and troubleshooting](docs/hosting.md)
+
+## Licence
+
+[MIT](LICENSE). Anyone can use, change and share UpNext.
